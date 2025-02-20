@@ -1221,74 +1221,77 @@ static int rockchip_pd_power(struct rockchip_pm_domain *pd, bool power_on)
 	guard(mutex)(&pmu->mutex);
 	rockchip_dmcfreq_lock_nested();
 
-	if (rockchip_pmu_domain_is_on(pd) != power_on) {
-		if (IS_ERR_OR_NULL(pd->supply) &&
-		    PTR_ERR(pd->supply) != -ENODEV)
-			pd->supply = devm_regulator_get_optional(pd->pmu->dev,
-								 genpd->name);
-
-		if (power_on && !IS_ERR(pd->supply)) {
-			ret = regulator_enable(pd->supply);
-			if (ret < 0) {
-				dev_err(pd->pmu->dev, "failed to set vdd supply enable '%s',\n",
-					genpd->name);
-				rockchip_dmcfreq_unlock();
-				return ret;
-			}
-		}
-
-		if (power_on)
-			rockchip_pmu_vd_on(pd, true);
-
-		ret = clk_bulk_enable(pd->num_clks, pd->clks);
-		if (ret < 0) {
-			dev_err(pmu->dev, "failed to enable clocks\n");
-			rockchip_dmcfreq_unlock();
-			return ret;
-		}
-
-		rockchip_pmu_ungate_clk(pd, true);
-
-		if (!power_on) {
-			rockchip_pmu_save_qos(pd);
-			pd->is_qos_saved = true;
-
-			/* if powering down, idle request to NIU first */
-			rockchip_pmu_set_idle_request(pd, true);
-			rockchip_pmu_mem_shut_down(pd, true);
-		}
-
-		ret = rockchip_do_pmu_set_power_domain(pd, power_on);
-		if (ret < 0) {
-			clk_bulk_disable(pd->num_clks, pd->clks);
-			rockchip_dmcfreq_unlock();
-			return ret;
-		}
-
-		if (power_on) {
-			rockchip_pmu_mem_shut_down(pd, false);
-			/* if powering up, leave idle mode */
-			rockchip_pmu_set_idle_request(pd, false);
-
-			if (pd->info->delay_us)
-				udelay(pd->info->delay_us);
-			rockchip_pmu_wait_fw_shift_ready(pd);
-			if (pd->is_qos_saved)
-				rockchip_pmu_restore_qos(pd);
-			if (pd->is_qos_need_init || pd->is_shaping_need_init ||
-			    pd->is_perf_need_init)
-				rockchip_pmu_init_qos(pd);
-		}
-
-		rockchip_pmu_ungate_clk(pd, false);
-		clk_bulk_disable(pd->num_clks, pd->clks);
-
-		if (!power_on)
-			rockchip_pmu_vd_on(pd, false);
-
-		if (!power_on && !IS_ERR(pd->supply))
-			ret = regulator_disable(pd->supply);
+	if (rockchip_pmu_domain_is_on(pd) == power_on) {
+		rockchip_dmcfreq_unlock();
+		return 0;
 	}
+
+	if (IS_ERR_OR_NULL(pd->supply) &&
+	    PTR_ERR(pd->supply) != -ENODEV)
+		pd->supply = devm_regulator_get_optional(pd->pmu->dev,
+							 genpd->name);
+
+	if (power_on && !IS_ERR(pd->supply)) {
+		ret = regulator_enable(pd->supply);
+		if (ret < 0) {
+			dev_err(pd->pmu->dev, "failed to set vdd supply enable '%s',\n",
+				genpd->name);
+			rockchip_dmcfreq_unlock();
+			return ret;
+		}
+	}
+
+	if (power_on)
+		rockchip_pmu_vd_on(pd, true);
+
+	ret = clk_bulk_enable(pd->num_clks, pd->clks);
+	if (ret < 0) {
+		dev_err(pmu->dev, "failed to enable clocks\n");
+		rockchip_dmcfreq_unlock();
+		return ret;
+	}
+
+	rockchip_pmu_ungate_clk(pd, true);
+
+	if (!power_on) {
+		rockchip_pmu_save_qos(pd);
+		pd->is_qos_saved = true;
+
+		/* if powering down, idle request to NIU first */
+		rockchip_pmu_set_idle_request(pd, true);
+		rockchip_pmu_mem_shut_down(pd, true);
+	}
+
+	ret = rockchip_do_pmu_set_power_domain(pd, power_on);
+	if (ret < 0) {
+		clk_bulk_disable(pd->num_clks, pd->clks);
+		rockchip_dmcfreq_unlock();
+		return ret;
+	}
+
+	if (power_on) {
+		rockchip_pmu_mem_shut_down(pd, false);
+		/* if powering up, leave idle mode */
+		rockchip_pmu_set_idle_request(pd, false);
+
+		if (pd->info->delay_us)
+			udelay(pd->info->delay_us);
+		rockchip_pmu_wait_fw_shift_ready(pd);
+		if (pd->is_qos_saved)
+			rockchip_pmu_restore_qos(pd);
+		if (pd->is_qos_need_init || pd->is_shaping_need_init ||
+		    pd->is_perf_need_init)
+			rockchip_pmu_init_qos(pd);
+	}
+
+	rockchip_pmu_ungate_clk(pd, false);
+	clk_bulk_disable(pd->num_clks, pd->clks);
+
+	if (!power_on)
+		rockchip_pmu_vd_on(pd, false);
+
+	if (!power_on && !IS_ERR(pd->supply))
+		ret = regulator_disable(pd->supply);
 
 	rockchip_dmcfreq_unlock();
 	return ret;
