@@ -772,7 +772,6 @@ static int rockchip_pmu_set_idle_request(struct rockchip_pm_domain *pd,
 
 	return 0;
 error:
-	panic("panic_on_set_idle set ...\n");
 	return ret;
 }
 
@@ -1258,21 +1257,22 @@ static int rockchip_pd_power(struct rockchip_pm_domain *pd, bool power_on)
 		pd->is_qos_saved = true;
 
 		/* if powering down, idle request to NIU first */
-		rockchip_pmu_set_idle_request(pd, true);
+		ret = rockchip_pmu_set_idle_request(pd, true);
+		if (ret < 0)
+			goto out;
 		rockchip_pmu_mem_shut_down(pd, true);
 	}
 
 	ret = rockchip_do_pmu_set_power_domain(pd, power_on);
-	if (ret < 0) {
-		clk_bulk_disable(pd->num_clks, pd->clks);
-		rockchip_dmcfreq_unlock();
-		return ret;
-	}
+	if (ret < 0)
+		goto out;
 
 	if (power_on) {
 		rockchip_pmu_mem_shut_down(pd, false);
 		/* if powering up, leave idle mode */
-		rockchip_pmu_set_idle_request(pd, false);
+		ret = rockchip_pmu_set_idle_request(pd, false);
+		if (ret < 0)
+			goto out;
 
 		if (pd->info->delay_us)
 			udelay(pd->info->delay_us);
@@ -1284,13 +1284,14 @@ static int rockchip_pd_power(struct rockchip_pm_domain *pd, bool power_on)
 			rockchip_pmu_init_qos(pd);
 	}
 
+out:
 	rockchip_pmu_ungate_clk(pd, false);
 	clk_bulk_disable(pd->num_clks, pd->clks);
 
 	if (!power_on)
 		rockchip_pmu_vd_on(pd, false);
 
-	if (!power_on && !IS_ERR(pd->supply))
+	if (!power_on && !ret && !IS_ERR(pd->supply))
 		ret = regulator_disable(pd->supply);
 
 	rockchip_dmcfreq_unlock();
