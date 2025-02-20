@@ -1216,7 +1216,8 @@ static int rockchip_pd_power(struct rockchip_pm_domain *pd, bool power_on)
 			return 0;
 	}
 
-	rockchip_pmu_lock(pd);
+	guard(mutex)(&pmu->mutex);
+	rockchip_dmcfreq_lock_nested();
 
 	if (rockchip_pmu_domain_is_on(pd) != power_on) {
 		if (IS_ERR_OR_NULL(pd->supply) &&
@@ -1229,7 +1230,7 @@ static int rockchip_pd_power(struct rockchip_pm_domain *pd, bool power_on)
 			if (ret < 0) {
 				dev_err(pd->pmu->dev, "failed to set vdd supply enable '%s',\n",
 					genpd->name);
-				rockchip_pmu_unlock(pd);
+				rockchip_dmcfreq_unlock();
 				return ret;
 			}
 		}
@@ -1240,7 +1241,7 @@ static int rockchip_pd_power(struct rockchip_pm_domain *pd, bool power_on)
 		ret = clk_bulk_enable(pd->num_clks, pd->clks);
 		if (ret < 0) {
 			dev_err(pmu->dev, "failed to enable clocks\n");
-			rockchip_pmu_unlock(pd);
+			rockchip_dmcfreq_unlock();
 			return ret;
 		}
 
@@ -1282,7 +1283,7 @@ static int rockchip_pd_power(struct rockchip_pm_domain *pd, bool power_on)
 			ret = regulator_disable(pd->supply);
 	}
 
-	rockchip_pmu_unlock(pd);
+	rockchip_dmcfreq_unlock();
 	return ret;
 }
 
