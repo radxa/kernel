@@ -7,6 +7,7 @@
 #include <drm/drm_gem_shmem_helper.h>
 #include <drm/drm_mm.h>
 
+struct panfrost_device;
 struct panfrost_mmu;
 
 struct panfrost_gem_object {
@@ -65,6 +66,8 @@ drm_mm_node_to_panfrost_mapping(struct drm_mm_node *node)
 {
 	return container_of(node, struct panfrost_gem_mapping, mmnode);
 }
+
+void panfrost_gem_init(struct panfrost_device *pfdev);
 
 struct drm_gem_object *panfrost_gem_create_object(struct drm_device *dev, size_t size);
 
