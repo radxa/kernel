@@ -94,5 +94,7 @@ void panfrost_gem_teardown_mappings_locked(struct panfrost_gem_object *bo);
 
 int panfrost_gem_shrinker_init(struct drm_device *dev);
 void panfrost_gem_shrinker_cleanup(struct drm_device *dev);
+int panfrost_gem_sync(struct drm_gem_object *obj, u32 type,
+		      u32 offset, u32 size);
 
 #endif /* __PANFROST_GEM_H__ */
