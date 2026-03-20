@@ -523,7 +523,8 @@ static vm_fault_t try_insert_pfn(struct vm_fault *vmf, unsigned int order,
 		if (aligned &&
 		    folio_test_pmd_mappable(page_folio(pfn_to_page(pfn)))) {
 			pfn &= PMD_MASK >> PAGE_SHIFT;
-			return vmf_insert_pfn_pmd(vmf, pfn_to_pfn_t(pfn), false);
+			return vmf_insert_pfn_pmd(vmf, pfn_to_pfn_t(pfn),
+						  vmf->flags & FAULT_FLAG_WRITE);
 		}
 #endif
 	}
@@ -537,7 +538,7 @@ static vm_fault_t drm_gem_shmem_any_fault(struct vm_fault *vmf, unsigned int ord
 	struct drm_gem_shmem_object *shmem = to_drm_gem_shmem_obj(obj);
 	loff_t num_pages = obj->size >> PAGE_SHIFT;
 	vm_fault_t ret;
-	struct page **pages = shmem->pages;
+	struct page **pages;
 	pgoff_t page_offset;
 	unsigned long pfn;
 
@@ -556,6 +557,7 @@ static vm_fault_t drm_gem_shmem_any_fault(struct vm_fault *vmf, unsigned int ord
 		goto out;
 	}
 
+	pages = shmem->pages;
 	pfn = page_to_pfn(pages[page_offset]);
 	ret = try_insert_pfn(vmf, order, pfn);
 
