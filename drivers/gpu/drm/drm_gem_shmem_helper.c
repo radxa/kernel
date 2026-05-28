@@ -560,6 +560,21 @@ static vm_fault_t drm_gem_shmem_any_fault(struct vm_fault *vmf, unsigned int ord
 	pages = shmem->pages;
 	pfn = page_to_pfn(pages[page_offset]);
 	ret = try_insert_pfn(vmf, order, pfn);
+	if (ret == VM_FAULT_NOPAGE) {
+		struct folio *folio = page_folio(pages[page_offset]);
+
+		folio_mark_accessed(folio);
+
+		/*
+		 * Immediately record write access to the buffer. The
+		 * natural place would be pfn_mkwrite at the time when
+		 * the access happens, but this breaks KVM.
+		 */
+		if (vma->vm_flags & VM_WRITE) {
+			file_update_time(vma->vm_file);
+			folio_mark_dirty(folio);
+		}
+	}
 
  out:
 	dma_resv_unlock(shmem->base.resv);
