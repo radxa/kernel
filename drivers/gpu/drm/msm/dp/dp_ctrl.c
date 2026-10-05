@@ -2869,9 +2869,13 @@ int msm_dp_ctrl_on_link(struct msm_dp_ctrl *msm_dp_ctrl,
 			break;
 		}
 
-		if (!msm_dp_aux_is_link_connected(ctrl->aux))
-			break;
-
+		/*
+		 * A sink that has gone away cannot answer AUX. Don't use
+		 * msm_dp_aux_is_link_connected() for this: it reads the HPD
+		 * block of the controller, which reads disconnected the whole
+		 * time a sink is attached when HPD arrives out of band, as on
+		 * Type-C ports, which would skip the whole rate/lane fallback.
+		 */
 		if (drm_dp_dpcd_read_link_status(ctrl->aux, link_status) < 0)
 			break;
 
