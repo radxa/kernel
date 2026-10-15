@@ -300,10 +300,6 @@
 			reg = <0x0 0xc6500000 0x0 0x800000>;
 			no-map;
 		};
-
-		iris_iova: iris-iova {
-			iommu-addresses = <&venus 0x0 0x0 0x0 0x25800000>;
-		};
 	};
 
 	thermal-zones {
@@ -1571,7 +1567,6 @@
 
 &venus {
 	firmware-name = "qcom/vpu/vpu20_p1_gen2_s6.mbn";
-	memory-region = <&video_mem>, <&iris_iova>;
 
 	status = "okay";
 };
