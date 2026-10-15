@@ -37,6 +37,10 @@ properties:
   enable-gpios:
     maxItems: 1
 
+  firmware-name:
+    maxItems: 1
+    description: Name of the optional image used to update onboard flash.
+
   power-gpios:
     maxItems: 1
 
