@@ -425,6 +425,12 @@ properties:
               - vicharak,axon-mini
           - const: qcom,qcm6490
 
+      - description: Radxa CM-Q64 on Raspberry Pi Compute Module 5 IO Board
+        items:
+          - const: radxa,cm-q64-rpi-cm5-io
+          - const: radxa,cm-q64
+          - const: qcom,qcm6490
+
       - items:
           - enum:
               - qcom,qcs404-evb-1000
