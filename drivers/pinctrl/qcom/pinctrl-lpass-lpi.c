@@ -600,6 +600,7 @@ void lpi_pinctrl_remove(struct platform_device *pdev)
 EXPORT_SYMBOL_GPL(lpi_pinctrl_remove);
 
 EXPORT_GPL_DEV_PM_OPS(lpi_pinctrl_pm_ops) = {
+	SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
 	RUNTIME_PM_OPS(pm_clk_suspend, pm_clk_resume, NULL)
 };
 
