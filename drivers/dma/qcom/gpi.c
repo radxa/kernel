@@ -2279,14 +2279,14 @@ static int gpi_probe(struct platform_device *pdev)
 	gpi_dev->dma_device.device_resume = gpi_resume;
 
 	/* register with dmaengine framework */
-	ret = dma_async_device_register(&gpi_dev->dma_device);
+	ret = dmaenginem_async_device_register(&gpi_dev->dma_device);
 	if (ret) {
 		dev_err(gpi_dev->dev, "async_device_register failed ret:%d", ret);
 		return ret;
 	}
 
-	ret = of_dma_controller_register(gpi_dev->dev->of_node,
-					 gpi_of_dma_xlate, gpi_dev);
+	ret = devm_of_dma_controller_register(gpi_dev->dev, gpi_dev->dev->of_node,
+					      gpi_of_dma_xlate, gpi_dev);
 	if (ret) {
 		dev_err(gpi_dev->dev, "of_dma_controller_reg failed ret:%d", ret);
 		return ret;
