@@ -14,6 +14,7 @@
 #include <linux/minmax.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/pm.h>
 #include <linux/rpmsg.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
@@ -34,6 +35,10 @@
 #define RADXA_SVC_OP_FAN_GET_CONTROL	0x52
 #define RADXA_SVC_OP_SENSOR_LIST		0x60
 #define RADXA_SVC_OP_SENSOR_READ		0x61
+#define RADXA_SVC_OP_SET_SYSTEM_STATE	0x80
+
+#define RADXA_SVC_SYSTEM_STATE_ACTIVE	0
+#define RADXA_SVC_SYSTEM_STATE_SUSPEND	1
 
 #define RADXA_SVC_PROFILE_QUIET		0
 #define RADXA_SVC_PROFILE_PERFORMANCE	1
@@ -52,6 +57,7 @@
 #define RADXA_SVC_CAP_FANCTL		BIT(5)
 #define RADXA_SVC_CAP_FANCTL_CTRL	BIT(6)
 #define RADXA_SVC_CAP_SENSORS		BIT(7)
+#define RADXA_SVC_CAP_SYSTEM_STATE	BIT(9)
 
 #define RADXA_SVC_REQUIRED_CAPS		(RADXA_SVC_CAP_PROFILE | \
 					 RADXA_SVC_CAP_FANCTL | \
@@ -114,6 +120,10 @@ struct radxa_svc_fan_state_resp {
 struct radxa_svc_fan_control_req {
 	__le32 control_mode;
 	__le32 manual_pwm;
+} __packed;
+
+struct radxa_svc_system_state_req {
+	__le32 state;
 } __packed;
 
 struct radxa_svc_fan_control_resp {
@@ -329,6 +339,25 @@ static int radxa_svc_fan_set_control(struct radxa_svc_glink *svc,
 
 	return radxa_svc_request(svc, RADXA_SVC_OP_FAN_SET_CONTROL, &req,
 				 sizeof(req), NULL, NULL);
+}
+
+/*
+ * Report the host power state to the service. While the host is suspended
+ * the service stops the fan and its periodic polling, so the DSP no longer
+ * wakes up the SoC tens of times per second. Older firmware does not
+ * advertise the capability; nothing to do there.
+ */
+static int radxa_svc_set_system_state(struct radxa_svc_glink *svc, u32 state)
+{
+	struct radxa_svc_system_state_req req = {
+		.state = cpu_to_le32(state),
+	};
+
+	if (!(svc->caps & RADXA_SVC_CAP_SYSTEM_STATE))
+		return 0;
+
+	return radxa_svc_request(svc, RADXA_SVC_OP_SET_SYSTEM_STATE,
+				 &req, sizeof(req), NULL, NULL);
 }
 
 static int radxa_svc_fan_duty_to_pwm(u32 period_ns, u32 duty_ns, u32 *value)
@@ -1154,6 +1183,11 @@ static int radxa_svc_rpmsg_probe(struct rpmsg_device *rpdev)
 	if (ret)
 		return ret;
 
+	/* The service may still think the host is suspended, e.g. after a rebind. */
+	ret = radxa_svc_set_system_state(svc, RADXA_SVC_SYSTEM_STATE_ACTIVE);
+	if (ret)
+		dev_warn(&rpdev->dev, "failed to report active state: %d\n", ret);
+
 	ret = radxa_svc_hwmon_init(svc);
 	if (ret)
 		return dev_err_probe(&rpdev->dev, ret,
@@ -1183,6 +1217,34 @@ static void radxa_svc_rpmsg_remove(struct rpmsg_device *rpdev)
 	mutex_unlock(&svc->xfer_lock);
 }
 
+static int radxa_svc_suspend(struct device *dev)
+{
+	struct radxa_svc_glink *svc = dev_get_drvdata(dev);
+	int ret;
+
+	/* Never block system sleep on the service, only lose the power saving. */
+	ret = radxa_svc_set_system_state(svc, RADXA_SVC_SYSTEM_STATE_SUSPEND);
+	if (ret)
+		dev_warn(dev, "failed to report suspend: %d\n", ret);
+
+	return 0;
+}
+
+static int radxa_svc_resume(struct device *dev)
+{
+	struct radxa_svc_glink *svc = dev_get_drvdata(dev);
+	int ret;
+
+	ret = radxa_svc_set_system_state(svc, RADXA_SVC_SYSTEM_STATE_ACTIVE);
+	if (ret)
+		dev_warn(dev, "failed to report resume: %d\n", ret);
+
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(radxa_svc_pm_ops, radxa_svc_suspend,
+				radxa_svc_resume);
+
 static const struct rpmsg_device_id radxa_svc_rpmsg_id_match[] = {
 	{ "RADXA_SVC_ADSP_APPS" },
 	{}
@@ -1196,6 +1258,7 @@ static struct rpmsg_driver radxa_svc_rpmsg_driver = {
 	.id_table = radxa_svc_rpmsg_id_match,
 	.drv = {
 		.name = "radxa_svc_glink",
+		.pm = pm_sleep_ptr(&radxa_svc_pm_ops),
 	},
 };
 module_rpmsg_driver(radxa_svc_rpmsg_driver);

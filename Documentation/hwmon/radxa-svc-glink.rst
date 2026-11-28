@@ -32,6 +32,11 @@ The supported ``pwm1_enable`` values are:
 When manual mode is selected, the driver starts with the current fan speed. If
 the current speed cannot be determined, it starts at full speed.
 
+If the firmware supports it, the driver reports system suspend and resume to
+the service. While the system is suspended, the firmware stops the fan and
+pauses its periodic sensor polling, so that it does not keep waking up the
+SoC. The selected fan mode is restored on resume.
+
 Sensors
 -------
 
