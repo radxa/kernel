@@ -331,7 +331,6 @@
 		regulator-max-microvolt = <1800000>;
 		gpio = <&pmc8280c_gpios 4 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-always-on;
 		regulator-boot-on;
 		startup-delay-us = <1000>;
 		pinctrl-0 = <&eth_phy_pwr_en>;
