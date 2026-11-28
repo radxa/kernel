@@ -613,6 +613,11 @@ static void tc9563_pwrctrl_put_adapter(void *data)
 	i2c_put_adapter(adapter);
 }
 
+static void tc9563_pwrctrl_del_link(void *data)
+{
+	device_link_del(data);
+}
+
 static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 {
 	struct device_node *node = pdev->dev.of_node;
@@ -640,6 +645,26 @@ static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 				       tc9563->adapter);
 	if (ret)
 		return ret;
+
+	/*
+	 * The host controller powers the switch on from its noirq resume
+	 * callback, and that programs the switch over I2C. Make the host
+	 * controller a consumer of the I2C controller so that the I2C
+	 * controller is resumed first and suspended last.
+	 */
+	if (dev->parent && tc9563->adapter->dev.parent) {
+		struct device_link *link;
+
+		link = device_link_add(dev->parent, tc9563->adapter->dev.parent,
+				       DL_FLAG_STATELESS);
+		if (!link)
+			return dev_err_probe(dev, -EINVAL,
+					     "Failed to link host to I2C controller\n");
+
+		ret = devm_add_action_or_reset(dev, tc9563_pwrctrl_del_link, link);
+		if (ret)
+			return ret;
+	}
 
 	tc9563->client = devm_i2c_new_dummy_device(dev, tc9563->adapter, addr);
 	if (IS_ERR(tc9563->client))
