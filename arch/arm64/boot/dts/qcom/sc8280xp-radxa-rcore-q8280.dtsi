@@ -169,7 +169,7 @@
 			regulator-name = "vreg_s10b";
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
 			regulator-always-on;
 		};
 
@@ -177,14 +177,14 @@
 			regulator-name = "vreg_s11b";
 			regulator-min-microvolt = <1272000>;
 			regulator-max-microvolt = <1272000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
 		};
 
 		vreg_s12b: smps12 {
 			regulator-name = "vreg_s12b";
 			regulator-min-microvolt = <984000>;
 			regulator-max-microvolt = <984000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
 		};
 	};
 
@@ -270,7 +270,7 @@
 			regulator-name = "vreg_s1c";
 			regulator-min-microvolt = <1888000>;
 			regulator-max-microvolt = <1888000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
 		};
 	};
 
