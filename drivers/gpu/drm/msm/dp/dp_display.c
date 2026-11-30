@@ -1203,6 +1203,22 @@ msm_dp_display_mode_valid_format(struct msm_dp_display_private *dp,
 	return MODE_OK;
 }
 
+/*
+ * Send a mode in YCbCr 4:2:0 if the sink only accepts it in that format, or
+ * if the sink also accepts it in YCbCr 4:2:0 and the mode does not fit the
+ * controller or the link in RGB, even compressed.
+ */
+static bool msm_dp_display_use_yuv420(struct msm_dp_display_private *dp,
+				      const struct drm_display_info *info,
+				      const struct drm_display_mode *mode)
+{
+	if (drm_mode_is_420_only(info, mode))
+		return true;
+
+	return drm_mode_is_420_also(info, mode) &&
+	       msm_dp_display_mode_valid_format(dp, info, mode, false) != MODE_OK;
+}
+
 int msm_dp_display_atomic_check(struct msm_dp *msm_dp_display,
 				struct msm_dp_bridge_state *state,
 				const struct drm_display_mode *mode,
@@ -1236,7 +1252,7 @@ int msm_dp_display_atomic_check(struct msm_dp *msm_dp_display,
 	if (state->hdr_enabled && dp->panel->hw_revision < DP_HW_VERSION_1_0)
 		return -EINVAL;
 
-	state->yuv420 = drm_mode_is_420_only(info, mode);
+	state->yuv420 = msm_dp_display_use_yuv420(dp, info, mode);
 	if (state->yuv420 &&
 	    !msm_dp_display_yuv420_supported(dp, conn_state->connector, mode))
 		return -EINVAL;
@@ -1248,9 +1264,10 @@ int msm_dp_display_atomic_check(struct msm_dp *msm_dp_display,
 
 	/*
 	 * Only compress the stream when it does not fit the link otherwise,
-	 * but prefer compression to a reduced component depth.
+	 * but prefer compression to a reduced component depth. A YCbCr 4:2:0
+	 * stream is never compressed.
 	 */
-	if (allow_dsc && bpp < 24 &&
+	if (allow_dsc && !state->yuv420 && bpp < 24 &&
 	    !msm_dp_display_compute_sst_dsc(dp, state, info, mode, max_bpc))
 		bpp = state->dsc.bits_per_component * 3;
 
@@ -1608,7 +1625,7 @@ enum drm_mode_status msm_dp_display_mode_valid(struct msm_dp *dp,
 	msm_dp_display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
 	guard(mutex)(&msm_dp_display->plugged_lock);
 
-	is_yuv_420 = drm_mode_is_420_only(info, mode);
+	is_yuv_420 = msm_dp_display_use_yuv420(msm_dp_display, info, mode);
 	if (is_yuv_420 &&
 	    !msm_dp_display_yuv420_supported(msm_dp_display, connector, mode))
 		return MODE_NO_420;
