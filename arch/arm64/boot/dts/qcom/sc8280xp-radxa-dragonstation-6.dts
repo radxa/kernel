@@ -48,7 +48,15 @@
 			color = <LED_COLOR_ID_BLUE>;
 			function = LED_FUNCTION_STATUS;
 			gpios = <&tlmm 115 GPIO_ACTIVE_HIGH>;
-			default-state = "off";
+			linux,default-trigger = "heartbeat";
+		};
+
+		user-led3 {
+			label = "carrier:green:power";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_STATUS;
+			gpios = <&tlmm 158 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "default-on";
 		};
 	};
 
@@ -1155,7 +1163,7 @@
 	};
 
 	carrier_led_default: carrier-led-default-state {
-		pins = "gpio115";
+		pins = "gpio115", "gpio158";
 		function = "gpio";
 		bias-pull-up;
 	};
