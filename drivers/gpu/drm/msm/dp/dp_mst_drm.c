@@ -248,7 +248,7 @@ static int msm_dp_mst_connector_mode_valid(struct drm_connector *connector,
 		return 0;
 	}
 
-	*status = msm_dp_display_mode_valid(dp_display, &connector->display_info, mode);
+	*status = msm_dp_display_mode_valid(dp_display, connector, mode);
 	return 0;
 }
 

@@ -975,6 +975,32 @@ static int msm_dp_display_set_mode(struct msm_dp *msm_dp_display,
 }
 
 /*
+ * Check whether a mode can be sent in YCbCr 4:2:0. The connector reports
+ * whether the controller and the bridges after it can carry the format.
+ * The sink has to accept the pixel encoding from a VSC SDP and, behind a
+ * branch device, the downstream port has to pass YCbCr 4:2:0 through.
+ */
+static bool msm_dp_display_yuv420_supported(struct msm_dp_display_private *dp,
+					    const struct drm_connector *connector,
+					    const struct drm_display_mode *mode)
+{
+	const struct msm_dp_panel *panel = dp->panel;
+
+	lockdep_assert_held(&dp->plugged_lock);
+
+	if (!connector->ycbcr_420_allowed ||
+	    !drm_mode_is_420(&connector->display_info, mode))
+		return false;
+
+	if (!dp->link->vsc_sdp_supported)
+		return false;
+
+	return !drm_dp_is_branch(panel->dpcd) ||
+	       drm_dp_downstream_420_passthrough(panel->dpcd,
+						 panel->downstream_ports);
+}
+
+/*
  * Check whether a mode can be compressed for a device with the DSC
  * capabilities @dsc_dpcd, reached through a link that carries FEC if @fec.
  */
@@ -1148,6 +1174,10 @@ int msm_dp_display_atomic_check(struct msm_dp *msm_dp_display,
 		return -EINVAL;
 
 	state->yuv420 = drm_mode_is_420_only(info, mode);
+	if (state->yuv420 &&
+	    !msm_dp_display_yuv420_supported(dp, conn_state->connector, mode))
+		return -EINVAL;
+
 	bpp = msm_dp_utils_select_bpp(info->bpc, max_bpc,
 				      clock, dp->link->link_caps.rate,
 				      dp->link->link_caps.num_lanes,
@@ -1515,15 +1545,16 @@ static bool msm_dp_display_dsc_mode_valid(struct msm_dp_display_private *dp,
 /**
  * msm_dp_display_mode_valid - callback to determine if specified mode is valid
  * @dp: Pointer to dp display structure
- * @info: display info
+ * @connector: the connector the mode is validated for
  * @mode: Pointer to drm mode structure
  * Returns: Validity status for specified mode
  */
 enum drm_mode_status msm_dp_display_mode_valid(struct msm_dp *dp,
-					       const struct drm_display_info *info,
+					       const struct drm_connector *connector,
 					       const struct drm_display_mode *mode)
 {
 	const u32 num_components = 3, default_bpp = 24;
+	const struct drm_display_info *info;
 	struct msm_dp_display_private *msm_dp_display;
 	struct msm_dp_link_info *link_info;
 	u32 mode_rate_khz = 0, supported_rate_khz = 0, mode_bpp = 0;
@@ -1531,22 +1562,19 @@ enum drm_mode_status msm_dp_display_mode_valid(struct msm_dp *dp,
 	int link_pclk_khz;
 	bool is_yuv_420;
 
-	if (!dp || !mode_pclk_khz || !dp->connector) {
+	if (!dp || !mode_pclk_khz || !connector) {
 		DRM_ERROR("invalid params\n");
 		return -EINVAL;
 	}
 
+	info = &connector->display_info;
 	msm_dp_display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
 	guard(mutex)(&msm_dp_display->plugged_lock);
 	link_info = &msm_dp_display->link->link_caps;
 
 	is_yuv_420 = drm_mode_is_420_only(info, mode);
-
-	/*
-	 * YUV 420 is carried over DP by signalling the colorimetry through a
-	 * VSC SDP, so a 420-only mode cannot be driven without VSC SDP support.
-	 */
-	if (is_yuv_420 && !msm_dp_display->link->vsc_sdp_supported)
+	if (is_yuv_420 &&
+	    !msm_dp_display_yuv420_supported(msm_dp_display, connector, mode))
 		return MODE_NO_420;
 
 	link_pclk_khz = is_yuv_420 ? mode_pclk_khz / 2 : mode_pclk_khz;

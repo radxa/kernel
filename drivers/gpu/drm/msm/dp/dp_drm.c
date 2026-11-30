@@ -116,7 +116,11 @@ static enum drm_mode_status msm_dp_bridge_mode_valid(struct drm_bridge *drm_brid
 	struct msm_dp_bridge *dp_bridge = to_dp_bridge(drm_bridge);
 	struct msm_dp *dp = dp_bridge->msm_dp_display;
 
-	return msm_dp_display_mode_valid(dp, info, mode);
+	/*
+	 * @info is the display info of the bridge connector, which also
+	 * reports whether the whole bridge chain can carry YCbCr 4:2:0.
+	 */
+	return msm_dp_display_mode_valid(dp, dp->connector, mode);
 }
 
 static struct drm_bridge_state *msm_dp_bridge_create_state(struct drm_bridge *bridge)

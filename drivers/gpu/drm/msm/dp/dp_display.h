@@ -48,7 +48,7 @@ void msm_dp_display_atomic_pre_enable(struct msm_dp *dp_display,
 void msm_dp_display_atomic_enable(struct msm_dp *dp_display,
 				  struct drm_atomic_commit *state);
 enum drm_mode_status msm_dp_display_mode_valid(struct msm_dp *dp,
-					       const struct drm_display_info *info,
+					       const struct drm_connector *connector,
 					       const struct drm_display_mode *mode);
 
 int msm_dp_display_atomic_check(struct msm_dp *dp, struct msm_dp_bridge_state *state,
