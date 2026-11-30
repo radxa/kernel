@@ -170,6 +170,7 @@ enum dpu_enc_rc_states {
  * @topology:                   topology of the display
  * @idle_timeout:		idle timeout duration in milliseconds
  * @wide_bus_en:		wide bus is enabled on this interface
+ * @yuv420:			the DP stream is sent in YCbCr 4:2:0
  * @dsc:			drm_dsc_config pointer, for DSC-enabled encoders
  * @dsc_cfg:			copy of the DSC configuration of the display, the
  *				source may not outlive the atomic commit
@@ -216,6 +217,7 @@ struct dpu_encoder_virt {
 	u32 idle_timeout;
 
 	bool wide_bus_en;
+	bool yuv420;
 
 	/* DSC configuration */
 	struct drm_dsc_config *dsc;
@@ -234,20 +236,9 @@ static u32 dither_matrix[DITHER_MATRIX_SZ] = {
  */
 u32 dpu_encoder_get_drm_fmt(struct dpu_encoder_phys *phys_enc)
 {
-	struct drm_encoder *drm_enc;
-	struct dpu_encoder_virt *dpu_enc;
-	struct drm_display_info *info;
-	struct drm_display_mode *mode;
+	struct dpu_encoder_virt *dpu_enc = to_dpu_encoder_virt(phys_enc->parent);
 
-	drm_enc = phys_enc->parent;
-	dpu_enc = to_dpu_encoder_virt(drm_enc);
-	info = &dpu_enc->connector->display_info;
-	mode = &phys_enc->cached_mode;
-
-	if (drm_mode_is_420_only(info, mode))
-		return DRM_FORMAT_YUV420;
-
-	return DRM_FORMAT_RGB888;
+	return dpu_enc->yuv420 ? DRM_FORMAT_YUV420 : DRM_FORMAT_RGB888;
 }
 
 /**
@@ -663,6 +654,23 @@ dpu_encoder_find_dsc_config(struct drm_encoder *drm_enc,
 	return msm_dp_get_dsc_config(priv->kms->dp[index], state);
 }
 
+/* Check whether the DP stream of @drm_enc is sent in YCbCr 4:2:0 in @state. */
+static bool dpu_encoder_uses_yuv420(struct drm_encoder *drm_enc,
+				    struct drm_atomic_commit *state)
+{
+	struct msm_drm_private *priv = drm_enc->dev->dev_private;
+	struct dpu_encoder_virt *dpu_enc = to_dpu_encoder_virt(drm_enc);
+	int index = dpu_enc->disp_info.h_tile_instance[0];
+
+	if (dpu_enc->disp_info.intf_type != INTF_DP)
+		return false;
+
+	if (drm_enc->encoder_type == DRM_MODE_ENCODER_DPMST)
+		return msm_dp_mst_is_yuv420_enabled(drm_enc, state);
+
+	return msm_dp_is_yuv420_enabled(priv->kms->dp[index], state);
+}
+
 /**
  * dpu_encoder_get_dsc_config - get DSC config for the DPU encoder
  *   This helper function is used by physical encoder to get DSC config
@@ -676,8 +684,7 @@ struct drm_dsc_config *dpu_encoder_get_dsc_config(struct drm_encoder *drm_enc)
 
 void dpu_encoder_update_topology(struct drm_encoder *drm_enc,
 				 struct msm_display_topology *topology,
-				 struct drm_atomic_commit *state,
-				 const struct drm_display_mode *adj_mode)
+				 struct drm_atomic_commit *state)
 {
 	struct dpu_encoder_virt *dpu_enc = to_dpu_encoder_virt(drm_enc);
 	struct msm_drm_private *priv = dpu_enc->base.dev->dev_private;
@@ -731,7 +738,7 @@ void dpu_encoder_update_topology(struct drm_encoder *drm_enc,
 		if (fb && MSM_FORMAT_IS_YUV(msm_framebuffer_format(fb)))
 			topology->num_cdm++;
 	} else if (disp_info->intf_type == INTF_DP) {
-		if (drm_mode_is_420_only(&connector->display_info, adj_mode))
+		if (dpu_encoder_uses_yuv420(drm_enc, state))
 			topology->num_cdm++;
 	}
 }
@@ -1381,6 +1388,8 @@ static void dpu_encoder_virt_atomic_enable(struct drm_encoder *drm_enc,
 	} else {
 		dpu_enc->dsc = NULL;
 	}
+
+	dpu_enc->yuv420 = dpu_encoder_uses_yuv420(drm_enc, state);
 
 	atomic_set(&dpu_enc->frame_done_timeout_cnt, 0);
 

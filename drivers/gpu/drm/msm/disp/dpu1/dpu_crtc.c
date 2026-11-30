@@ -1446,8 +1446,7 @@ static struct msm_display_topology dpu_crtc_get_topology(
 	u32 max_hdisplay_split;
 
 	drm_for_each_encoder_mask(drm_enc, crtc->dev, crtc_state->encoder_mask)
-		dpu_encoder_update_topology(drm_enc, &topology, crtc_state->state,
-					    &crtc_state->adjusted_mode);
+		dpu_encoder_update_topology(drm_enc, &topology, crtc_state->state);
 
 	topology.cwb_enabled = drm_crtc_in_clone_mode(crtc_state);
 

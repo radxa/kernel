@@ -836,7 +836,6 @@ int msm_dp_mst_stream_atomic_check(struct drm_encoder *enc,
 	struct drm_dp_mst_topology_state *mst_state;
 	struct msm_dp_bridge_state *dp_state = &mst_conn_state->dp_state;
 	int stream_id = msm_dp_mst_encoder_stream_id(mst, enc);
-	bool yuv420;
 	int rc;
 
 	if (!conn_state->crtc)
@@ -870,22 +869,35 @@ int msm_dp_mst_stream_atomic_check(struct drm_encoder *enc,
 	if (!mst_state->pbn_div.full)
 		return -ENOLINK;
 
-	yuv420 = drm_mode_is_420_only(&conn_state->connector->display_info,
-				      &crtc_state->adjusted_mode);
-
 	/* Only the first two streams have compression registers. */
 	rc = msm_dp_mst_compute_config(crtc_state->state, mst_conn, mst_state,
 				       conn_state, &crtc_state->adjusted_mode,
 				       stream_id >= DP_STREAM_0 && stream_id <= DP_STREAM_1,
-				       yuv420);
+				       dp_state->yuv420);
 	if (rc)
 		return rc;
 
 	if (dp_state->vsc_enabled)
 		return msm_dp_utils_pack_vsc_sdp(&dp_state->vsc_sdp, dp_state->colorspace,
-						 dp_state->bpp / 3, yuv420);
+						 dp_state->bpp / 3, dp_state->yuv420);
 
 	return 0;
+}
+
+/* Get the state of the MST stream of @enc in @state, if it drives one. */
+static struct msm_dp_bridge_state *
+msm_dp_mst_get_stream_state(struct drm_encoder *enc, struct drm_atomic_commit *state)
+{
+	struct drm_connector *connector =
+		drm_atomic_get_new_connector_for_encoder(state, enc);
+	struct drm_connector_state *conn_state;
+
+	if (!connector || connector->funcs != &msm_dp_drm_mst_connector_funcs)
+		return NULL;
+
+	conn_state = drm_atomic_get_new_connector_state(state, connector);
+
+	return &to_msm_dp_mst_connector_state(conn_state)->dp_state;
 }
 
 /**
@@ -900,18 +912,28 @@ int msm_dp_mst_stream_atomic_check(struct drm_encoder *enc,
 struct drm_dsc_config *msm_dp_mst_get_dsc_config(struct drm_encoder *enc,
 						 struct drm_atomic_commit *state)
 {
-	struct drm_connector *connector =
-		drm_atomic_get_new_connector_for_encoder(state, enc);
-	struct drm_connector_state *conn_state;
 	struct msm_dp_bridge_state *dp_state;
 
-	if (!connector || connector->funcs != &msm_dp_drm_mst_connector_funcs)
-		return NULL;
+	dp_state = msm_dp_mst_get_stream_state(enc, state);
 
-	conn_state = drm_atomic_get_new_connector_state(state, connector);
-	dp_state = &to_msm_dp_mst_connector_state(conn_state)->dp_state;
+	return dp_state && dp_state->dsc_enabled ? &dp_state->dsc : NULL;
+}
 
-	return dp_state->dsc_enabled ? &dp_state->dsc : NULL;
+/**
+ * msm_dp_mst_is_yuv420_enabled() - check whether an MST stream uses YCbCr 4:2:0
+ * @enc: the encoder of the stream
+ * @state: the atomic commit
+ *
+ * Returns: true if the stream of @enc in @state is sent in YCbCr 4:2:0.
+ */
+bool msm_dp_mst_is_yuv420_enabled(struct drm_encoder *enc,
+				  struct drm_atomic_commit *state)
+{
+	const struct msm_dp_bridge_state *dp_state;
+
+	dp_state = msm_dp_mst_get_stream_state(enc, state);
+
+	return dp_state && dp_state->yuv420;
 }
 
 int msm_dp_mst_attach_encoder(struct msm_dp *dp_display, unsigned int stream_id,

@@ -962,6 +962,7 @@ static int msm_dp_display_set_mode(struct msm_dp *msm_dp_display,
 		old_state->hdr_enabled || state->hdr_enabled ||
 		old_state->dsc_enabled || state->dsc_enabled;
 	msm_dp_panel_init_panel_info(msm_dp_panel, adjusted_mode, bpp ? bpp : 24);
+	msm_dp_panel->msm_dp_mode.out_fmt_is_yuv_420 = state->yuv420;
 	msm_dp_panel->msm_dp_mode.fec_enabled = state->fec_enabled;
 	msm_dp_panel->msm_dp_mode.dsc_enabled = state->dsc_enabled;
 	if (state->dsc_enabled)
@@ -1146,10 +1147,11 @@ int msm_dp_display_atomic_check(struct msm_dp *msm_dp_display,
 	if (state->hdr_enabled && dp->panel->hw_revision < DP_HW_VERSION_1_0)
 		return -EINVAL;
 
+	state->yuv420 = drm_mode_is_420_only(info, mode);
 	bpp = msm_dp_utils_select_bpp(info->bpc, max_bpc,
 				      clock, dp->link->link_caps.rate,
 				      dp->link->link_caps.num_lanes,
-				      drm_mode_is_420_only(info, mode));
+				      state->yuv420);
 
 	/*
 	 * Only compress the stream when it does not fit the link otherwise,
@@ -1164,7 +1166,7 @@ int msm_dp_display_atomic_check(struct msm_dp *msm_dp_display,
 
 	state->bpp = bpp;
 	state->colorspace = conn_state->colorspace;
-	state->vsc_enabled = drm_mode_is_420_only(info, mode) ||
+	state->vsc_enabled = state->yuv420 ||
 			     state->colorspace != DRM_MODE_COLORIMETRY_DEFAULT ||
 			     state->hdr_enabled;
 	if (!state->vsc_enabled)
@@ -1174,7 +1176,7 @@ int msm_dp_display_atomic_check(struct msm_dp *msm_dp_display,
 		return -EINVAL;
 
 	return msm_dp_utils_pack_vsc_sdp(&state->vsc_sdp, state->colorspace,
-					bpp / 3, drm_mode_is_420_only(info, mode));
+					bpp / 3, state->yuv420);
 }
 
 static int msm_dp_display_prepare(struct msm_dp_display_private *dp)
@@ -2398,6 +2400,22 @@ bool msm_dp_wide_bus_available(const struct msm_dp *msm_dp_display,
 	return dp->wide_bus_supported;
 }
 
+/* Get the state of the SST stream in @state, if the commit contains it. */
+static struct msm_dp_bridge_state *
+msm_dp_get_stream_state(struct msm_dp *msm_dp_display, struct drm_atomic_commit *state)
+{
+	struct drm_bridge_state *bridge_state;
+
+	if (!msm_dp_display->bridge)
+		return NULL;
+
+	bridge_state = drm_atomic_get_new_bridge_state(state, msm_dp_display->bridge);
+	if (!bridge_state)
+		return NULL;
+
+	return to_dp_bridge_state(bridge_state);
+}
+
 /**
  * msm_dp_get_dsc_config() - get the DSC configuration of the SST stream
  * @msm_dp_display: the DP controller
@@ -2410,19 +2428,28 @@ bool msm_dp_wide_bus_available(const struct msm_dp *msm_dp_display,
 struct drm_dsc_config *msm_dp_get_dsc_config(struct msm_dp *msm_dp_display,
 					     struct drm_atomic_commit *state)
 {
-	struct drm_bridge_state *bridge_state;
 	struct msm_dp_bridge_state *dp_state;
 
-	if (!msm_dp_display->bridge)
-		return NULL;
+	dp_state = msm_dp_get_stream_state(msm_dp_display, state);
 
-	bridge_state = drm_atomic_get_new_bridge_state(state, msm_dp_display->bridge);
-	if (!bridge_state)
-		return NULL;
+	return dp_state && dp_state->dsc_enabled ? &dp_state->dsc : NULL;
+}
 
-	dp_state = to_dp_bridge_state(bridge_state);
+/**
+ * msm_dp_is_yuv420_enabled() - check whether the SST stream uses YCbCr 4:2:0
+ * @msm_dp_display: the DP controller
+ * @state: the atomic commit
+ *
+ * Returns: true if the SST stream in @state is sent in YCbCr 4:2:0.
+ */
+bool msm_dp_is_yuv420_enabled(struct msm_dp *msm_dp_display,
+			      struct drm_atomic_commit *state)
+{
+	const struct msm_dp_bridge_state *dp_state;
 
-	return dp_state->dsc_enabled ? &dp_state->dsc : NULL;
+	dp_state = msm_dp_get_stream_state(msm_dp_display, state);
+
+	return dp_state && dp_state->yuv420;
 }
 
 void msm_dp_display_debugfs_init(struct msm_dp *msm_dp_display, struct dentry *root, bool is_edp)

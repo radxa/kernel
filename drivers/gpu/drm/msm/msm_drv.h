@@ -365,6 +365,8 @@ bool msm_dp_wide_bus_available(const struct msm_dp *dp_display,
 			       unsigned int stream_id, bool mst);
 struct drm_dsc_config *msm_dp_get_dsc_config(struct msm_dp *dp_display,
 					     struct drm_atomic_commit *state);
+bool msm_dp_is_yuv420_enabled(struct msm_dp *dp_display,
+			      struct drm_atomic_commit *state);
 int msm_dp_get_mst_max_stream(struct msm_dp *dp_display);
 void msm_dp_set_mst_max_stream(struct msm_dp *dp, unsigned int max_streams);
 int msm_dp_mst_register(struct msm_dp *dp_display);
@@ -379,6 +381,8 @@ int msm_dp_mst_stream_atomic_check(struct drm_encoder *enc,
 				   struct drm_connector_state *conn_state);
 struct drm_dsc_config *msm_dp_mst_get_dsc_config(struct drm_encoder *enc,
 						 struct drm_atomic_commit *state);
+bool msm_dp_mst_is_yuv420_enabled(struct drm_encoder *enc,
+				  struct drm_atomic_commit *state);
 
 #else
 static inline int __init msm_dp_register(void)
@@ -418,6 +422,12 @@ static inline struct drm_dsc_config *
 msm_dp_get_dsc_config(struct msm_dp *dp_display, struct drm_atomic_commit *state)
 {
 	return NULL;
+}
+
+static inline bool msm_dp_is_yuv420_enabled(struct msm_dp *dp_display,
+					    struct drm_atomic_commit *state)
+{
+	return false;
 }
 
 static inline int msm_dp_get_mst_max_stream(struct msm_dp *dp_display)
@@ -469,6 +479,12 @@ static inline struct drm_dsc_config *
 msm_dp_mst_get_dsc_config(struct drm_encoder *enc, struct drm_atomic_commit *state)
 {
 	return NULL;
+}
+
+static inline bool msm_dp_mst_is_yuv420_enabled(struct drm_encoder *enc,
+						struct drm_atomic_commit *state)
+{
+	return false;
 }
 
 #endif
