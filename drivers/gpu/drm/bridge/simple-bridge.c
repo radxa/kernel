@@ -25,6 +25,7 @@ struct simple_bridge_info {
 	const struct drm_bridge_timings *timings;
 	unsigned int connector_type;
 	bool needs_power_for_hpd;
+	bool ycbcr_420_allowed;
 };
 
 struct simple_bridge {
@@ -276,6 +277,7 @@ static int simple_bridge_probe(struct platform_device *pdev)
 	/* Register the bridge. */
 	sbridge->bridge.of_node = pdev->dev.of_node;
 	sbridge->bridge.timings = sbridge->info->timings;
+	sbridge->bridge.ycbcr_420_allowed = sbridge->info->ycbcr_420_allowed;
 
 	return devm_drm_bridge_add(&pdev->dev, &sbridge->bridge);
 }
@@ -360,6 +362,7 @@ static const struct of_device_id simple_bridge_match[] = {
 		.compatible = "radxa,ra620",
 		.data = &(const struct simple_bridge_info) {
 			.connector_type = DRM_MODE_CONNECTOR_HDMIA,
+			.ycbcr_420_allowed = true,
 		},
 	}, {
 		.compatible = "realtek,rtd2171",
