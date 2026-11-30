@@ -1140,6 +1140,69 @@ int msm_dp_display_mst_compute_dsc(struct msm_dp *msm_dp_display,
 					  conn_state->max_requested_bpc ?: 8);
 }
 
+static bool msm_dp_display_dsc_mode_valid(struct msm_dp_display_private *dp,
+					  const struct drm_display_info *info,
+					  const struct drm_display_mode *mode)
+{
+	const struct msm_dp_link_info *link_info = &dp->link->link_caps;
+	struct drm_dsc_config dsc;
+
+	if (!msm_dp_display_sst_dsc_supported(dp, info, mode))
+		return false;
+
+	/* Every DSC sink supports 8 bpc input. */
+	if (msm_dp_panel_dsc_compute_config(dp->panel->dsc_dpcd, mode, 8,
+					    dp->msm_dp_display.is_edp, &dsc))
+		return false;
+
+	return msm_dp_utils_dsc_link_fits(mode->clock, mode->hdisplay,
+					  dsc.slice_count, dsc.bits_per_pixel,
+					  link_info->rate, link_info->num_lanes,
+					  !dp->msm_dp_display.is_edp);
+}
+
+/*
+ * Check whether a mode fits the pixel clock of the controller and the
+ * bandwidth of the link, sent in YCbCr 4:2:0 if @yuv420 is set, or in RGB,
+ * possibly compressed, otherwise.
+ */
+static enum drm_mode_status
+msm_dp_display_mode_valid_format(struct msm_dp_display_private *dp,
+				 const struct drm_display_info *info,
+				 const struct drm_display_mode *mode,
+				 bool yuv420)
+{
+	const u32 num_components = 3, default_bpp = 24;
+	const struct msm_dp_link_info *link_info = &dp->link->link_caps;
+	u32 mode_rate_khz, supported_rate_khz, mode_bpp;
+	int mode_pclk_khz = mode->clock;
+	int link_pclk_khz;
+
+	link_pclk_khz = yuv420 ? mode_pclk_khz / 2 : mode_pclk_khz;
+
+	if (yuv420 || dp->wide_bus_supported)
+		mode_pclk_khz /= 2;
+
+	if (mode_pclk_khz > DP_MAX_PIXEL_CLK_KHZ)
+		return MODE_CLOCK_HIGH;
+
+	mode_bpp = info->bpc * num_components;
+	if (!mode_bpp)
+		mode_bpp = default_bpp;
+
+	mode_bpp = msm_dp_panel_get_mode_bpp(dp->panel, mode_bpp, link_pclk_khz);
+
+	mode_rate_khz = link_pclk_khz * mode_bpp;
+	supported_rate_khz = link_info->num_lanes * link_info->rate * 8;
+
+	/* A YCbCr 4:2:0 stream is never compressed. */
+	if (mode_rate_khz > supported_rate_khz &&
+	    (yuv420 || !msm_dp_display_dsc_mode_valid(dp, info, mode)))
+		return MODE_BAD;
+
+	return MODE_OK;
+}
+
 int msm_dp_display_atomic_check(struct msm_dp *msm_dp_display,
 				struct msm_dp_bridge_state *state,
 				const struct drm_display_mode *mode,
@@ -1521,27 +1584,6 @@ static int msm_dp_display_disable(struct msm_dp_display_private *dp,
 	return 0;
 }
 
-static bool msm_dp_display_dsc_mode_valid(struct msm_dp_display_private *dp,
-					  const struct drm_display_info *info,
-					  const struct drm_display_mode *mode)
-{
-	const struct msm_dp_link_info *link_info = &dp->link->link_caps;
-	struct drm_dsc_config dsc;
-
-	if (!msm_dp_display_sst_dsc_supported(dp, info, mode))
-		return false;
-
-	/* Every DSC sink supports 8 bpc input. */
-	if (msm_dp_panel_dsc_compute_config(dp->panel->dsc_dpcd, mode, 8,
-					    dp->msm_dp_display.is_edp, &dsc))
-		return false;
-
-	return msm_dp_utils_dsc_link_fits(mode->clock, mode->hdisplay,
-					  dsc.slice_count, dsc.bits_per_pixel,
-					  link_info->rate, link_info->num_lanes,
-					  !dp->msm_dp_display.is_edp);
-}
-
 /**
  * msm_dp_display_mode_valid - callback to determine if specified mode is valid
  * @dp: Pointer to dp display structure
@@ -1553,16 +1595,11 @@ enum drm_mode_status msm_dp_display_mode_valid(struct msm_dp *dp,
 					       const struct drm_connector *connector,
 					       const struct drm_display_mode *mode)
 {
-	const u32 num_components = 3, default_bpp = 24;
-	const struct drm_display_info *info;
 	struct msm_dp_display_private *msm_dp_display;
-	struct msm_dp_link_info *link_info;
-	u32 mode_rate_khz = 0, supported_rate_khz = 0, mode_bpp = 0;
-	int mode_pclk_khz = mode->clock;
-	int link_pclk_khz;
+	const struct drm_display_info *info;
 	bool is_yuv_420;
 
-	if (!dp || !mode_pclk_khz || !connector) {
+	if (!dp || !mode->clock || !connector) {
 		DRM_ERROR("invalid params\n");
 		return -EINVAL;
 	}
@@ -1570,36 +1607,14 @@ enum drm_mode_status msm_dp_display_mode_valid(struct msm_dp *dp,
 	info = &connector->display_info;
 	msm_dp_display = container_of(dp, struct msm_dp_display_private, msm_dp_display);
 	guard(mutex)(&msm_dp_display->plugged_lock);
-	link_info = &msm_dp_display->link->link_caps;
 
 	is_yuv_420 = drm_mode_is_420_only(info, mode);
 	if (is_yuv_420 &&
 	    !msm_dp_display_yuv420_supported(msm_dp_display, connector, mode))
 		return MODE_NO_420;
 
-	link_pclk_khz = is_yuv_420 ? mode_pclk_khz / 2 : mode_pclk_khz;
-
-	if (is_yuv_420 || msm_dp_display->wide_bus_supported)
-		mode_pclk_khz /= 2;
-
-	if (mode_pclk_khz > DP_MAX_PIXEL_CLK_KHZ)
-		return MODE_CLOCK_HIGH;
-
-	mode_bpp = info->bpc * num_components;
-	if (!mode_bpp)
-		mode_bpp = default_bpp;
-
-	mode_bpp = msm_dp_panel_get_mode_bpp(msm_dp_display->panel,
-			mode_bpp, link_pclk_khz);
-
-	mode_rate_khz = link_pclk_khz * mode_bpp;
-	supported_rate_khz = link_info->num_lanes * link_info->rate * 8;
-
-	if (mode_rate_khz > supported_rate_khz &&
-	    !msm_dp_display_dsc_mode_valid(msm_dp_display, info, mode))
-		return MODE_BAD;
-
-	return MODE_OK;
+	return msm_dp_display_mode_valid_format(msm_dp_display, info, mode,
+						is_yuv_420);
 }
 
 int msm_dp_display_get_modes(struct msm_dp *dp)
