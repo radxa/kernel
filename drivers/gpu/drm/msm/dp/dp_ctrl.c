@@ -2975,9 +2975,6 @@ static void msm_dp_ctrl_config_msa(struct msm_dp_ctrl_private *ctrl,
 		nvid = temp;
 	}
 
-	if (panel->msm_dp_mode.out_fmt_is_yuv_420)
-		mvid /= 2;
-
 	if (link_rate_hbr2 == rate)
 		nvid *= 2;
 
