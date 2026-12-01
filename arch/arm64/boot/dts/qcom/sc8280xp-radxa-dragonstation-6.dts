@@ -621,6 +621,7 @@
 	emc2303: fan-controller@2c {
 		compatible = "microchip,emc2303", "microchip,emc2305";
 		reg = <0x2c>;
+		microchip,pwm-separate;
 		#address-cells = <1>;
 		#size-cells = <0>;
 		#pwm-cells = <3>;
