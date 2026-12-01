@@ -22,6 +22,18 @@
 		enable-active-high;
 		vin-supply = <&vdd_5v_dcin>;
 	};
+
+	sd_vcc_reg: sd-vcc-reg {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc-sd";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&sd_pwr_en>;
+		enable-active-high;
+		gpios = <&tlmm 90 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vcc_3v3>;
+	};
 };
 
 &pcie1 {
@@ -126,6 +138,12 @@
 
 	pcieb_pwr_en: pinctrl-pcie1-pwr-en {
 		pins = "gpio10";
+		function = "gpio";
+		bias-disable;
+	};
+
+	sd_pwr_en: pinctrl-sd-pwr-en {
+		pins = "gpio90";
 		function = "gpio";
 		bias-disable;
 	};
