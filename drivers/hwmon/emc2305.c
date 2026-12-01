@@ -541,7 +541,8 @@ static int emc2305_identify(struct device *dev)
 static int emc2305_of_parse_pwm_child(struct device *dev,
 				      struct device_node *child,
 				      struct emc2305_data *data)
-{	u32 ch;
+{
+	u32 ch;
 	u32 pwm_shutdown_percent;
 	int ret;
 	struct of_phandle_args args;
@@ -605,17 +606,16 @@ static int emc2305_of_parse_pwm_child(struct device *dev,
 static int emc2305_probe_childs_from_dt(struct device *dev)
 {
 	struct emc2305_data *data = dev_get_drvdata(dev);
-	struct device_node *child;
 	int ret, count = 0;
 
 	data->pwm_output_mask = 0x0;
 	data->pwm_polarity_mask = 0x0;
 
-	for_each_child_of_node(dev->of_node, child) {
+	for_each_child_of_node_scoped(dev->of_node, child) {
 		if (of_property_present(child, "reg")) {
 			ret = emc2305_of_parse_pwm_child(dev, child, data);
 			if (ret)
-				continue;
+				return ret;
 			count++;
 		}
 	}
@@ -655,7 +655,11 @@ static int emc2305_probe(struct i2c_client *client)
 	for (i = 0; i < EMC2305_PWM_MAX; i++)
 		data->pwm_shutdown[i] = EMC2305_PWM_SHUTDOWN_UNSET;
 
+	data->pwm_separate = of_property_read_bool(dev->of_node, "microchip,pwm-separate");
+
 	pwm_childs = emc2305_probe_childs_from_dt(dev);
+	if (pwm_childs < 0)
+		return pwm_childs;
 
 	pdata = dev_get_platdata(&client->dev);
 
@@ -681,7 +685,6 @@ static int emc2305_probe(struct i2c_client *client)
 			}
 		} else {
 			data->max_state = EMC2305_FAN_MAX_STATE;
-			data->pwm_separate = false;
 			data->pwm_output_mask = EMC2305_DEFAULT_OUTPUT;
 			data->pwm_polarity_mask = EMC2305_DEFAULT_POLARITY;
 			for (i = 0; i < EMC2305_PWM_MAX; i++) {
@@ -691,7 +694,6 @@ static int emc2305_probe(struct i2c_client *client)
 		}
 	} else {
 		data->max_state = EMC2305_FAN_MAX_STATE;
-		data->pwm_separate = false;
 		for (i = 0; i < EMC2305_PWM_MAX; i++)
 			data->pwm_min[i] = EMC2305_FAN_MIN;
 	}
@@ -705,9 +707,11 @@ static int emc2305_probe(struct i2c_client *client)
 		/* Parse and check for the available PWM child nodes */
 		if (pwm_childs > 0) {
 			for_each_child_of_node_scoped(dev->of_node, child) {
-				ret = of_property_read_u32(child, "reg", &ch);
-				if (ret || ch >= data->pwm_num)
+				if (!of_property_present(child, "reg"))
 					continue;
+				ret = of_property_read_u32(child, "reg", &ch);
+				if (ret)
+					return ret;
 
 				/*
 				 * emc2305_set_single_tz() uses 0 for the common cooling

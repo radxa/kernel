@@ -34,3 +34,20 @@ sysfs interfaces in thermal subsystem:
 cur_state         RW file for the current cooling state of the cooling device (0..max_state)
 max_state         RO file for the maximum cooling state of the cooling device
 ================= == ========================================================================
+
+Independent PWM control with Device Tree
+---------------------------------------
+
+Set ``microchip,pwm-separate`` on the fan controller node to control each PWM
+channel independently. Each fan child's zero-based ``reg`` value selects its
+hardware channel, regardless of the order of the child nodes. For example,
+``reg = <0>`` corresponds to ``pwm1`` and ``reg = <2>`` corresponds to ``pwm3``.
+Channel numbers must be within the range supported by the detected chip.
+
+When thermal support is enabled, writes to ``pwmN`` set a minimum cooling level
+for that channel. The thermal subsystem can still request a higher level on
+the same channel. Without ``microchip,pwm-separate``, the existing common PWM
+behavior is retained when thermal support is enabled.
+
+See ``Documentation/devicetree/bindings/hwmon/microchip,emc2305.yaml`` for a
+complete example.
