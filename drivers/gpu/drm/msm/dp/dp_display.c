@@ -786,6 +786,7 @@ static int msm_dp_irq_hpd_handle(struct msm_dp_display_private *dp)
 {
 	u32 sink_request;
 	int rc = 0;
+	int phy_ret;
 
 	guard(mutex)(&dp->plugged_lock);
 
@@ -793,6 +794,14 @@ static int msm_dp_irq_hpd_handle(struct msm_dp_display_private *dp)
 	drm_dbg_dp(dp->drm_dev, "Before, type=%d, sink_count=%d\n",
 			dp->msm_dp_display.connector_type,
 			dp->link->sink_count);
+
+	/*
+	 * AUX goes through the PHY, which is down while a plugged sink has no
+	 * stream, e.g. after DPMS off. Every AUX transfer would then time out.
+	 */
+	phy_ret = msm_dp_display_host_phy_init(dp);
+	if (phy_ret < 0)
+		return phy_ret;
 
 	if (dp->msm_dp_display.mst_active) {
 		msm_dp_mst_display_hpd_irq(&dp->msm_dp_display);
@@ -819,6 +828,11 @@ static int msm_dp_irq_hpd_handle(struct msm_dp_display_private *dp)
 		dp->audio->lane_count = dp->link->link_params.num_lanes;
 		msm_dp_audio_restore(&dp->msm_dp_display);
 	}
+
+	/* Leave the PHY as it was if no link came up meanwhile. */
+	if (phy_ret > 0 && !dp->msm_dp_display.active_stream_mask &&
+	    !dp->msm_dp_display.link_ready)
+		msm_dp_display_host_phy_exit(dp);
 
 	drm_dbg_dp(dp->drm_dev, "After, type=%d, sink_count=%d\n",
 			dp->msm_dp_display.connector_type,
