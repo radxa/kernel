@@ -46,11 +46,13 @@
 	};
 
 	fan_pwm: fan-pwm {
-		compatible = "pwm-gpio";
-		gpios = <&tlmm 108 GPIO_ACTIVE_HIGH>;
-		pinctrl-0 = <&fan_pwm_cpu>;
-		pinctrl-names = "default";
+		compatible = "clk-pwm";
 		#pwm-cells = <3>;
+		clocks = <&gcc GCC_GP2_CLK>;
+		pinctrl-0 = <&fan_pwm_default>;
+		pinctrl-1 = <&fan_pwm_gpio>;
+		pinctrl-names = "default", "gpio";
+		gpios = <&tlmm 106 GPIO_ACTIVE_HIGH>;
 	};
 
 	pwm_fan: pwm-fan {
@@ -163,20 +165,20 @@
 		};
 	};
 
-	/* HDMI0 CEC via GPIO_45 (HDMI0_CEC_CPU), bit-banged through TXS0108 level shifter */
+	/* HDMI0 CEC via GPIO_110 (HDMI0_CEC_PX6), bit-banged, PX6 direct connection via 0R on RM701 v1.1 */
 	cec-0 {
 		compatible = "cec-gpio";
-		cec-gpios = <&tlmm 45 (GPIO_ACTIVE_HIGH|GPIO_OPEN_DRAIN)>;
+		cec-gpios = <&tlmm 110 (GPIO_ACTIVE_HIGH|GPIO_OPEN_DRAIN)>;
 		hdmi-phandle = <&lt8712sx>;
 		port-name = "HDMI0";
 		pinctrl-0 = <&cec0_gpio_default>;
 		pinctrl-names = "default";
 	};
 
-	/* HDMI1 CEC via GPIO_46 (HDMI1_CEC_CPU), bit-banged through TXS0108 level shifter */
+	/* HDMI1 CEC via GPIO_111 (HDMI1_CEC_PX6), bit-banged, PX6 direct connection via 0R on RM701 v1.1 */
 	cec-1 {
 		compatible = "cec-gpio";
-		cec-gpios = <&tlmm 46 (GPIO_ACTIVE_HIGH|GPIO_OPEN_DRAIN)>;
+		cec-gpios = <&tlmm 111 (GPIO_ACTIVE_HIGH|GPIO_OPEN_DRAIN)>;
 		hdmi-phandle = <&lt8712sx>;
 		port-name = "HDMI1";
 		pinctrl-0 = <&cec1_gpio_default>;
@@ -591,7 +593,7 @@
 		reg = <0x4f>;
 		cec-port-names = "HDMI0", "HDMI1";
 		vdd-supply = <&vcc_3v3s>;
-		reset-gpios = <&tlmm 110 GPIO_ACTIVE_LOW>;
+		reset-gpios = <&tlmm 109 GPIO_ACTIVE_LOW>;
 		pinctrl-0 = <&lt8712sx_reset_default>;
 		pinctrl-names = "default";
 
@@ -770,6 +772,13 @@
 			  "MICRO USB DET",
 			  "";
 
+	pm7325_adc_default: adc-default-state {
+		/* UFS_THERM and hardware version ADC inputs. */
+		pins = "gpio2", "gpio3";
+		function = PMIC_GPIO_FUNC_NORMAL;
+		bias-high-impedance;
+	};
+
 	hardware_version_sel: hardware-version-sel-state {
 		pins = "gpio7";
 		function = PMIC_GPIO_FUNC_NORMAL;
@@ -844,6 +853,9 @@
 };
 
 &pmk8350_vadc {
+	pinctrl-0 = <&pm7325_adc_default>;
+	pinctrl-names = "default";
+
 	channel@3 {
 		reg = <PMK8350_ADC7_DIE_TEMP>;
 		label = "pmk7325_die_temp";
@@ -936,7 +948,7 @@
 	pinctrl-0 = <&sdc2_clk>, <&sdc2_cmd>, <&sdc2_data>;
 	pinctrl-1 = <&sdc2_clk_sleep>, <&sdc2_cmd_sleep>, <&sdc2_data_sleep>;
 
-	vmmc-supply = <&vreg_l9c_2p96>;
+	vmmc-supply = <&sd_vcc_reg>;
 	vqmmc-supply = <&vreg_l6c_2p96>;
 	broken-cd;
 
@@ -1215,31 +1227,34 @@
 };
 
 &tlmm {
-	fan_pwm_cpu: fan-ctr-pwm-state {
-		pins = "gpio108";
+	fan_pwm_default: fan-pwm-default-state {
+		pins = "gpio106";
+		function = "gcc_gp2";
+	};
+
+	fan_pwm_gpio: fan-pwm-gpio-state {
+		pins = "gpio106";
 		function = "gpio";
-		drive-strength = <2>;
-		bias-disable;
 	};
 
 	lt8712sx_reset_default: lt8712sx-reset-default-state {
-		pins = "gpio110";
+		pins = "gpio109";
 		function = "gpio";
 		drive-strength = <2>;
 		bias-disable;
 	};
 
 	cec0_gpio_default: cec0-gpio-default-state {
-		pins = "gpio45";
+		pins = "gpio110";
 		function = "gpio";
-		drive-strength = <16>;
+		drive-strength = <2>;
 		bias-disable;
 	};
 
 	cec1_gpio_default: cec1-gpio-default-state {
-		pins = "gpio46";
+		pins = "gpio111";
 		function = "gpio";
-		drive-strength = <16>;
+		drive-strength = <2>;
 		bias-disable;
 	};
 
@@ -1392,9 +1407,9 @@
 
 	/* Onboard USB 2.0 hub */
 	usb_hub_2_x: hub@1 {
-		compatible = "usb1a86:8091";
+		compatible = "usb1a86,8091";
 		reg = <1>;
-		vdd-supply = <&vcc_3v3>;
+		vdd33-supply = <&vcc_3v3>;
 		#address-cells = <1>;
 		#size-cells = <0>;
 
