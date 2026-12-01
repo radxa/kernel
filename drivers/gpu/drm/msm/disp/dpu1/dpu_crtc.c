@@ -1545,8 +1545,26 @@ static int dpu_crtc_assign_resources(struct drm_crtc *crtc,
 	topology = dpu_crtc_get_topology(crtc, dpu_kms, crtc_state);
 	ret = dpu_rm_reserve(&dpu_kms->rm, global_state,
 			     crtc_state->crtc, &topology);
-	if (ret)
+
+	/*
+	 * Not all layer mixers have a DSPP, and the ones that do may already
+	 * be used by other CRTCs. Rather than failing the commit, skip the
+	 * color management, as done when there are fewer DSPPs than mixers.
+	 */
+	if (ret && topology.num_dspp) {
+		dpu_rm_release(global_state, crtc);
+		topology.num_dspp = 0;
+		ret = dpu_rm_reserve(&dpu_kms->rm, global_state,
+				     crtc_state->crtc, &topology);
+		if (!ret)
+			DRM_WARN_ONCE("no DSPP for the %d LM(s) of CRTC %d, color management skipped\n",
+				      topology.num_lm, crtc->base.id);
+	}
+
+	if (ret) {
+		DPU_ERROR("failed to reserve hw resources: %d\n", ret);
 		return ret;
+	}
 
 	cstate = to_dpu_crtc_state(crtc_state);
 
@@ -1614,8 +1632,14 @@ int dpu_crtc_check_mode_changed(struct drm_crtc_state *old_crtc_state,
 
 	DRM_DEBUG_ATOMIC("%d\n", crtc->base.id);
 
-	/* DSPPs are only reserved during a modeset */
+	/*
+	 * DSPPs are only reserved during a modeset. A CRTC that already wanted
+	 * them but got none, as there were not enough left, keeps running
+	 * without color management, rather than asking for a modeset on every
+	 * commit.
+	 */
 	if (dpu_crtc_needs_dspp(new_crtc_state) &&
+	    !dpu_crtc_needs_dspp(old_crtc_state) &&
 	    !dpu_crtc_has_dspp(old_crtc_state))
 		new_crtc_state->mode_changed = true;
 
