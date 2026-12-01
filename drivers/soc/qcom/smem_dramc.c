@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/of_device.h>
 #include <linux/of.h>
+#include <linux/overflow.h>
 #include <linux/platform_device.h>
 #include <linux/soc/qcom/smem.h>
 #include <linux/units.h>
@@ -15,6 +16,13 @@
 #include "smem.h"
 
 #define SMEM_DDR_INFO_ID		603
+#define SMEM_USABLE_RAM_PARTITION_TABLE	402
+
+#define RAM_PART_MAGIC1			0x9da5e0a8
+#define RAM_PART_MAGIC2			0xaf9ec4e2
+#define RAM_PART_NAME_LENGTH		16
+#define RAM_PARTITION_SYS_MEMORY	1
+#define RAM_PARTITION_SDRAM		14
 
 #define MAX_DDR_FREQ_NUM_V3		13
 #define MAX_DDR_FREQ_NUM_V5		14
@@ -36,7 +44,8 @@ enum ddr_info_version {
 	INFO_V4,
 	INFO_V5,
 	INFO_V5_WITH_6_REGIONS,
-	INFO_V6, /* INFO_V6 seems to only have shipped with 6 DDR regions, unlike V7 */
+	INFO_V6,
+	INFO_V6_WITH_6_REGIONS, /* This V6 layout only shipped with 6 DDR regions, unlike V7 */
 	INFO_V7,
 	INFO_V7_WITH_6_REGIONS,
 };
@@ -172,6 +181,16 @@ struct ddr_details_v5 {
 };
 
 /* V6 */
+struct ddr_details_v6 {
+	u8 manufacturer_id;
+	u8 device_type;
+	struct ddr_part_details ddr_params[MAX_CHAN_NUM];
+	struct ddr_freq_plan_v5 ddr_freq_tbl;
+	u8 num_channels;
+	u8 num_ranks[2];
+	u8 highest_bank_addr_bit[2][MAX_RANK_NUM];
+};
+
 struct ddr_misc_info_v6 {
 	__le32 dsf_version;
 	__le32 reserved[10];
@@ -186,6 +205,33 @@ struct ddr_details_v7 {
 	u8 num_channels;
 	u8 sct_config;
 	struct ddr_regions_v5 ddr_regions;
+};
+
+/* SMEM_USABLE_RAM_PARTITION_TABLE (v2/v3) */
+struct smem_ram_ptn {
+	char name[RAM_PART_NAME_LENGTH];
+	__le64 start_address;
+	__le64 length;
+	__le32 partition_attribute;
+	__le32 partition_category;
+	__le32 partition_domain;
+	__le32 partition_type;
+	__le32 num_partitions;
+	__le32 hw_info;
+	u8 highest_bank_bit;
+	u8 reserved[3];
+	__le32 min_pasr_size;
+	__le64 available_length;
+};
+
+struct smem_ram_ptable {
+	__le32 magic1;
+	__le32 magic2;
+	__le32 version;
+	__le32 reserved1;
+	__le32 num_partitions;
+	__le32 reserved2;
+	struct smem_ram_ptn ram_part_entry[] __counted_by_le(num_partitions);
 };
 
 /**
@@ -273,6 +319,59 @@ static void smem_dram_parse_v5_data(struct smem_dram *dram, void *data)
 	}
 }
 
+static void smem_dram_parse_v6_data(struct smem_dram *dram, void *data)
+{
+	struct ddr_details_v6 *details = data;
+
+	for (int i = 0; i < MAX_DDR_FREQ_NUM_V5; i++) {
+		struct ddr_freq_table *freq_entry = &details->ddr_freq_tbl.ddr_freq[i];
+
+		if (freq_entry->freq_khz && freq_entry->enabled) {
+			u32 freq_khz = le32_to_cpu(freq_entry->freq_khz);
+
+			dram->frequencies[dram->num_frequencies++] = 1000UL * freq_khz;
+		}
+	}
+}
+
+static void smem_dram_parse_ram_ptable_hbb(struct qcom_smem *smem, struct smem_dram *dram)
+{
+	struct smem_ram_ptable *ptable;
+	size_t actual_size;
+	u32 num_partitions;
+	u32 version;
+
+	ptable = __qcom_smem_get(smem, QCOM_SMEM_HOST_ANY, SMEM_USABLE_RAM_PARTITION_TABLE,
+				 &actual_size);
+	if (IS_ERR_OR_NULL(ptable) || actual_size < sizeof(*ptable))
+		return;
+
+	if (le32_to_cpu(ptable->magic1) != RAM_PART_MAGIC1 ||
+	    le32_to_cpu(ptable->magic2) != RAM_PART_MAGIC2)
+		return;
+
+	version = le32_to_cpu(ptable->version);
+	if (version != 2 && version != 3)
+		return;
+
+	num_partitions = le32_to_cpu(ptable->num_partitions);
+	if (actual_size < struct_size(ptable, ram_part_entry, num_partitions))
+		return;
+
+	for (u32 i = 0; i < num_partitions; i++) {
+		const struct smem_ram_ptn *entry = &ptable->ram_part_entry[i];
+
+		if (le32_to_cpu(entry->partition_type) == RAM_PARTITION_SYS_MEMORY &&
+		    le32_to_cpu(entry->partition_category) == RAM_PARTITION_SDRAM) {
+			if (entry->highest_bank_bit >= DDR_HBB_MIN &&
+			    entry->highest_bank_bit <= DDR_HBB_MAX) {
+				dram->hbb = entry->highest_bank_bit;
+				return;
+			}
+		}
+	}
+}
+
 static void smem_dram_parse_v7_data(struct smem_dram *dram, void *data)
 {
 	struct ddr_details_v7 *details = data;
@@ -326,11 +425,14 @@ static int smem_dram_infer_struct_version(size_t size)
 		    sizeof(struct shub_freq_plan_entry))
 		return INFO_V5_WITH_6_REGIONS;
 
+	if (size == sizeof(struct ddr_details_v6))
+		return INFO_V6;
+
 	if (size == sizeof(struct ddr_details_v5) +
 		    6 * sizeof(struct ddr_region_v5) +
 		    sizeof(struct ddr_misc_info_v6) +
 		    sizeof(struct shub_freq_plan_entry))
-		return INFO_V6;
+		return INFO_V6_WITH_6_REGIONS;
 
 	if (size == sizeof(struct ddr_details_v7) +
 		    4 * sizeof(struct ddr_region_v5) +
@@ -411,8 +513,12 @@ struct dentry *smem_dram_parse(struct qcom_smem *smem, struct device *dev)
 		break;
 	case INFO_V5:
 	case INFO_V5_WITH_6_REGIONS:
-	case INFO_V6:
+	case INFO_V6_WITH_6_REGIONS:
 		smem_dram_parse_v5_data(dram, data);
+		break;
+	case INFO_V6:
+		smem_dram_parse_v6_data(dram, data);
+		smem_dram_parse_ram_ptable_hbb(smem, dram);
 		break;
 	case INFO_V7:
 	case INFO_V7_WITH_6_REGIONS:
