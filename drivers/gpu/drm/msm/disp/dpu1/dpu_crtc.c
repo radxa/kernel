@@ -884,6 +884,34 @@ static void _dpu_crtc_get_gc_lut(struct drm_crtc_state *state,
 	gc_lut->flags = 0;
 }
 
+/*
+ * A layer mixer always feeds the DSPP behind it, even when that DSPP is not
+ * reserved for the CRTC. Turn off whatever a previous user programmed there.
+ */
+static void _dpu_crtc_disable_unused_dspp(struct drm_crtc *crtc,
+					  struct dpu_crtc_mixer *mixer)
+{
+	struct dpu_kms *dpu_kms = _dpu_crtc_get_kms(crtc);
+	enum dpu_dspp idx = mixer->hw_lm->cap->dspp;
+	struct dpu_hw_ctl *ctl = mixer->lm_ctl;
+	struct dpu_hw_dspp *dspp;
+
+	if (idx < DSPP_0 || idx >= DSPP_MAX || !dpu_kms->rm.dspp_blks[idx - DSPP_0])
+		return;
+
+	dspp = to_dpu_hw_dspp(dpu_kms->rm.dspp_blks[idx - DSPP_0]);
+
+	if (dspp->ops.setup_pcc) {
+		dspp->ops.setup_pcc(dspp, NULL);
+		ctl->ops.update_pending_flush_dspp(ctl, dspp->idx, DPU_DSPP_PCC);
+	}
+
+	if (dspp->ops.setup_gc) {
+		dspp->ops.setup_gc(dspp, NULL);
+		ctl->ops.update_pending_flush_dspp(ctl, dspp->idx, DPU_DSPP_GC);
+	}
+}
+
 static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
 {
 	struct drm_crtc_state *state = crtc->state;
@@ -903,8 +931,10 @@ static void _dpu_crtc_setup_cp_blocks(struct drm_crtc *crtc)
 		ctl = mixer[i].lm_ctl;
 		dspp = mixer[i].hw_dspp;
 
-		if (!dspp)
+		if (!dspp) {
+			_dpu_crtc_disable_unused_dspp(crtc, &mixer[i]);
 			continue;
+		}
 
 		if (dspp->ops.setup_pcc) {
 			if (!state->ctm) {
