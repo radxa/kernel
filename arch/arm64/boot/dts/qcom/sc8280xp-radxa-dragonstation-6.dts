@@ -444,36 +444,6 @@
 		vin-supply = <&vreg_l7d>;
 	};
 
-	vdd12: regulator-vdd12 {
-		compatible = "regulator-fixed";
-		regulator-name = "vdd12";
-		regulator-min-microvolt = <1200000>;
-		regulator-max-microvolt = <1200000>;
-		gpio = <&tlmm 54 GPIO_ACTIVE_HIGH>;
-		enable-active-high;
-		startup-delay-us = <1000>;
-		pinctrl-0 = <&vdd12_en>;
-		pinctrl-names = "default";
-		regulator-always-on;
-		regulator-boot-on;
-		vin-supply = <&vcc_5v_s>;
-	};
-
-	vdd33: regulator-vdd33 {
-		compatible = "regulator-fixed";
-		regulator-name = "vdd33";
-		regulator-min-microvolt = <3300000>;
-		regulator-max-microvolt = <3300000>;
-		gpio = <&tlmm 53 GPIO_ACTIVE_HIGH>;
-		enable-active-high;
-		startup-delay-us = <1000>;
-		pinctrl-0 = <&vdd33_en>;
-		pinctrl-names = "default";
-		regulator-always-on;
-		regulator-boot-on;
-		vin-supply = <&vcc_5v_s>;
-	};
-
 	vdd_ntn_core_0p9: regulator-vdd-ntn-core-0p9 {
 		compatible = "regulator-fixed";
 		regulator-name = "vdd_ntn_core_0p9";
@@ -1382,20 +1352,6 @@
 
 	vcc_5v_s_reg_en: vcc-5v-s-reg-en-state {
 		pins = "gpio159";
-		function = "gpio";
-		drive-strength = <2>;
-		bias-disable;
-	};
-
-	vdd12_en: vdd12-en-state {
-		pins = "gpio54";
-		function = "gpio";
-		drive-strength = <2>;
-		bias-disable;
-	};
-
-	vdd33_en: vdd33-en-state {
-		pins = "gpio53";
 		function = "gpio";
 		drive-strength = <2>;
 		bias-disable;
