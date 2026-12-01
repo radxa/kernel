@@ -51,8 +51,9 @@
 #define AR0234_REG_X_ADDR_END				CCI_REG16(0x3008)
 #define AR0234_REG_FRAME_LENGTH_LINES			CCI_REG16(0x300a)
 #	define AR0234_FRAME_LENGTH_LINES_MIN		16
+#	define AR0234_FRAME_LENGTH_LINES_OVERHEAD	5
 #	define AR0234_VBLANK_MIN			\
-		(AR0234_FRAME_LENGTH_LINES_MIN + 5)
+		(AR0234_FRAME_LENGTH_LINES_MIN + AR0234_FRAME_LENGTH_LINES_OVERHEAD)
 #	define AR0234_VBLANK_MAX			0xf000
 #define AR0234_REG_LINE_LENGTH_PCK			CCI_REG16(0x300c)
 #	define AR0234_LINE_LENGTH_PCK_MIN		612
@@ -347,7 +348,8 @@ static void ar0234_update_exposure_limits(struct ar0234 *ar0234)
 	state = v4l2_subdev_get_locked_active_state(&ar0234->sd);
 	crop = v4l2_subdev_state_get_crop(state, 0);
 
-	exposure_max = crop->height + ar0234->vblank->val - 1;
+	exposure_max = crop->height + ar0234->vblank->val -
+		       AR0234_FRAME_LENGTH_LINES_OVERHEAD - 1;
 	exposure_val = clamp(ar0234->exposure->val, AR0234_EXPOSURE_MIN,
 			     exposure_max);
 	__v4l2_ctrl_modify_range(ar0234->exposure, AR0234_EXPOSURE_MIN,
@@ -409,7 +411,8 @@ static int ar0234_set_ctrl(struct v4l2_ctrl *ctrl)
 		break;
 	case V4L2_CID_VBLANK:
 		cci_write(ar0234->regmap, AR0234_REG_FRAME_LENGTH_LINES,
-			  crop->height + ctrl->val - 5, &ret);
+			  crop->height + ctrl->val -
+			  AR0234_FRAME_LENGTH_LINES_OVERHEAD, &ret);
 		if (ret)
 			break;
 		ctrl = ar0234->exposure;
