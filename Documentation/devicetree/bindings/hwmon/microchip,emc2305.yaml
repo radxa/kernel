@@ -28,6 +28,13 @@ properties:
   reg:
     maxItems: 1
 
+  microchip,pwm-separate:
+    type: boolean
+    description:
+      Control each PWM channel independently. Each fan child's reg property
+      identifies the channel controlled by its cooling device. If absent,
+      all channels share a common PWM setting when thermal support is enabled.
+
   '#address-cells':
     const: 1
 
@@ -79,6 +86,7 @@ examples:
         fan_controller: fan-controller@2f {
             compatible = "microchip,emc2305";
             reg = <0x2f>;
+            microchip,pwm-separate;
             #address-cells = <1>;
             #size-cells = <0>;
             #pwm-cells = <3>;
