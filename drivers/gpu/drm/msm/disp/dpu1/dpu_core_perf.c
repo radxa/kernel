@@ -32,6 +32,27 @@ enum dpu_perf_mode {
 };
 
 /**
+ * dpu_core_perf_mode_active_rate - rate of the active pixels of a mode
+ * @mode: the display mode
+ *
+ * The layer mixers process the active pixels of a line in the time of the
+ * whole line, so the MDP clock needed by a mode depends on the rate of its
+ * active pixels rather than on its pixel clock, as _dpu_core_perf_calc_clk()
+ * accounts for. The Windows driver of X1E80100 for instance votes 544 MHz
+ * for 3840x2160@120 (CTA timing, 1188 MHz pixel clock, htotal 4400) on two
+ * mixers, which is what the rate of active pixels gives.
+ *
+ * Return: the rate of active pixels of @mode, in kHz like mode->clock.
+ */
+u64 dpu_core_perf_mode_active_rate(const struct drm_display_mode *mode)
+{
+	if (!mode->htotal)
+		return mode->clock;
+
+	return div_u64((u64)mode->clock * mode->hdisplay, mode->htotal);
+}
+
+/**
  * dpu_core_perf_adjusted_mode_clk - Adjust given mode clock rate according to
  *   the perf clock factor.
  * @mode_clk_rate: unadjusted mode clock rate

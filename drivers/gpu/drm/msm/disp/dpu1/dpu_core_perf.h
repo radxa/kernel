@@ -54,6 +54,8 @@ struct dpu_core_perf {
 	u32 fix_core_ab_vote;
 };
 
+u64 dpu_core_perf_mode_active_rate(const struct drm_display_mode *mode);
+
 u64 dpu_core_perf_adjusted_mode_clk(u64 clk_rate,
 				    const struct dpu_perf_cfg *perf_cfg);
 

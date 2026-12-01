@@ -1427,7 +1427,7 @@ static u32 dpu_crtc_num_lm_for_mode(struct dpu_kms *dpu_kms,
 	if (mode->hdisplay > max_hdisplay_split)
 		return 2;
 
-	mode_clk = dpu_core_perf_adjusted_mode_clk(mode->clock,
+	mode_clk = dpu_core_perf_adjusted_mode_clk(dpu_core_perf_mode_active_rate(mode),
 						   dpu_kms->perf.perf_cfg);
 	if (mode_clk * 1000 > dpu_kms->perf.max_core_clk_rate)
 		return 2;
@@ -1726,7 +1726,7 @@ static enum drm_mode_status dpu_crtc_mode_valid(struct drm_crtc *crtc,
 	    mode->hdisplay > dpu_kms->catalog->caps->max_linewidth)
 		return MODE_BAD_HVALUE;
 
-	adjusted_mode_clk = dpu_core_perf_adjusted_mode_clk(mode->clock,
+	adjusted_mode_clk = dpu_core_perf_adjusted_mode_clk(dpu_core_perf_mode_active_rate(mode),
 							    dpu_kms->perf.perf_cfg);
 
 	adjusted_mode_clk = div_u64(adjusted_mode_clk,
