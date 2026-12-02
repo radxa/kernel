@@ -75,6 +75,7 @@
 #include <linux/wait.h>
 #include <linux/sched.h>
 #include <linux/completion.h>
+#include <linux/dma-fence-unwrap.h>
 #include <linux/dma-resv.h>
 #include <uapi/linux/sched/types.h>
 
@@ -908,6 +909,38 @@ int drm_sched_job_add_dependency(struct drm_sched_job *job,
 	return ret;
 }
 EXPORT_SYMBOL(drm_sched_job_add_dependency);
+
+/**
+ * drm_sched_job_add_dependency_unwrapped - unwrap the fence (if this is a
+ * container) and add the resulting fences as job dependencies
+ * @job: scheduler job to add the dependencies to
+ * @fence: the dma_fence to add to the list of dependencies.
+ *
+ * Note that @fence is consumed in both the success and error cases.
+ *
+ * Returns:
+ * 0 on success, or an error on failing to expand the array.
+ */
+int drm_sched_job_add_dependency_unwrapped(struct drm_sched_job *job,
+					   struct dma_fence *fence)
+{
+	struct dma_fence_unwrap iter;
+	struct dma_fence *inner_fence;
+	int ret = 0;
+
+	dma_fence_unwrap_for_each(inner_fence, &iter, fence) {
+		ret = drm_sched_job_add_dependency(job, dma_fence_get(inner_fence));
+		if (ret) {
+			/* The 6.12 iterator retains the chain until the last step. */
+			dma_fence_put(iter.chain);
+			break;
+		}
+	}
+
+	dma_fence_put(fence);
+	return ret;
+}
+EXPORT_SYMBOL(drm_sched_job_add_dependency_unwrapped);
 
 /**
  * drm_sched_job_add_syncobj_dependency - adds a syncobj's fence as a job dependency
