@@ -99,6 +99,8 @@ struct typec_mux_desc {
 struct typec_mux *fwnode_typec_mux_get(struct fwnode_handle *fwnode);
 void typec_mux_put(struct typec_mux *mux);
 int typec_mux_set(struct typec_mux *mux, struct typec_mux_state *state);
+int typec_mux_set_unless_altmode(struct typec_mux *mux,
+				 struct typec_mux_state *state);
 
 struct typec_mux_dev *
 typec_mux_register(struct device *parent, const struct typec_mux_desc *desc);
@@ -117,6 +119,12 @@ static inline struct typec_mux *fwnode_typec_mux_get(struct fwnode_handle *fwnod
 static inline void typec_mux_put(struct typec_mux *mux) {}
 
 static inline int typec_mux_set(struct typec_mux *mux, struct typec_mux_state *state)
+{
+	return 0;
+}
+
+static inline int typec_mux_set_unless_altmode(struct typec_mux *mux,
+					       struct typec_mux_state *state)
 {
 	return 0;
 }

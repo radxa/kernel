@@ -2506,6 +2506,28 @@ int typec_set_mode(struct typec_port *port, int mode)
 }
 EXPORT_SYMBOL_GPL(typec_set_mode);
 
+/**
+ * typec_set_mode_unless_altmode - Set mode of operation, keeping alternate modes
+ * @port: USB Type-C connector
+ * @mode: Accessory Mode, USB Operation or Safe State
+ *
+ * Like typec_set_mode(), but muxes that are currently in an alternate mode are
+ * left untouched, no matter which driver entered that alternate mode. For
+ * generic mode updates that must not override an alternate mode.
+ *
+ * Context: May sleep.
+ * Return: 0 on success, or a negative error code from the multiplexer.
+ */
+int typec_set_mode_unless_altmode(struct typec_port *port, int mode)
+{
+	struct typec_mux_state state = { };
+
+	state.mode = mode;
+
+	return typec_mux_set_unless_altmode(port->mux, &state);
+}
+EXPORT_SYMBOL_GPL(typec_set_mode_unless_altmode);
+
 /* --------------------------------------- */
 
 /**

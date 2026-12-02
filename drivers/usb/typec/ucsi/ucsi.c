@@ -1357,7 +1357,8 @@ static void ucsi_partner_change(struct ucsi_connector *con)
 			break;
 		default:
 			if (UCSI_CONSTAT(con, PARTNER_FLAG_USB))
-				typec_set_mode(con->port, TYPEC_STATE_USB);
+				typec_set_mode_unless_altmode(con->port,
+							      TYPEC_STATE_USB);
 		}
 
 		if (((con->ucsi->version >= UCSI_VERSION_3_0 &&
