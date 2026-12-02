@@ -643,6 +643,15 @@ int iris_set_level(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id
 					     &hfi_value, sizeof(u32));
 }
 
+int iris_set_tier(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id)
+{
+	/* The tier only exists for HEVC, do not program it for other codecs */
+	if (inst->codec != V4L2_PIX_FMT_HEVC)
+		return 0;
+
+	return iris_set_u32_enum(inst, cap_id);
+}
+
 int iris_set_profile_level_gen1(struct iris_inst *inst, enum platform_inst_fw_cap_type cap_id)
 {
 	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
