@@ -98,6 +98,8 @@ enum drm_edid_internal_quirk {
 	EDID_QUIRK_NON_DESKTOP,
 	/* Cap the DSC target bitrate to 15bpp */
 	EDID_QUIRK_CAP_DSC_15BPP,
+	/* YCbCr 4:2:0 capability map is incomplete, all CTA modes support 4:2:0 */
+	EDID_QUIRK_Y420CMDB_ALL,
 	/* Prefer Full HD */
 	CONNECTOR_QUIRK_PREFER_FHD
 };
@@ -198,6 +200,9 @@ static const struct edid_quirk {
 
 	/* LG 27GN950 */
 	EDID_QUIRK('G', 'S', 'M', 0x5b9a, BIT(EDID_QUIRK_CAP_DSC_15BPP)),
+
+	/* LECOO M2721PL, 4:2:0 capability map only lists 640x480 */
+	EDID_QUIRK('L', 'E', 'C', 0x2738, BIT(EDID_QUIRK_Y420CMDB_ALL)),
 
 	/* LGD panel of HP zBook 17 G2, eDP 10 bpc, but reports unknown bpc */
 	EDID_QUIRK('L', 'G', 'D', 764, BIT(EDID_QUIRK_FORCE_10BPC)),
@@ -5353,7 +5358,8 @@ static void parse_cta_y420cmdb(struct drm_connector *connector,
 	const u8 *data = cea_db_data(db) + 1;
 	u64 map = 0;
 
-	if (map_len == 0) {
+	if (map_len == 0 ||
+	    drm_edid_has_internal_quirk(connector, EDID_QUIRK_Y420CMDB_ALL)) {
 		/* All CEA modes support ycbcr420 sampling also.*/
 		map = U64_MAX;
 		goto out;
