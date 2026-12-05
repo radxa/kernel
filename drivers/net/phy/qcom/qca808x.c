@@ -6,6 +6,8 @@
 #include <linux/phy.h>
 #include <linux/pm_wakeup.h>
 #include <linux/property.h>
+#include <linux/regulator/consumer.h>
+#include <linux/suspend.h>
 
 #include "qcom.h"
 
@@ -100,12 +102,28 @@ struct qca808x_led_mode_cfg {
 	u16 led_ctrl[3];
 };
 
+static const char * const qca808x_supply_names[] = {
+	"avdd18", "vdd", "vdd18", "vdd125",
+};
+
+#define QCA808X_NUM_SUPPLIES		ARRAY_SIZE(qca808x_supply_names)
+
+/*
+ * Power-on sequence in the datasheet: the internal LDO settles 0.2 ms and the
+ * crystal oscillates 2 ms after the supplies are up, and reset must be held
+ * for another 10 ms of deglitch time.
+ */
+#define QCA808X_POWER_ON_DELAY_US	13000
+
 struct qca808x_priv {
 	int led_mode;
 	int led_polarity_mode;
 	int wake_irq;
 	u32 wolopts;
 	bool wake_irq_enabled;
+	struct regulator_bulk_data supplies[QCA808X_NUM_SUPPLIES];
+	unsigned int num_supplies;
+	bool supplies_off;
 	struct qcom_phy_hw_stats hw_stats;
 };
 
@@ -296,6 +314,94 @@ static void qca808x_fill_possible_interfaces(struct phy_device *phydev)
 		__set_bit(PHY_INTERFACE_MODE_2500BASEX, possible);
 }
 
+static int qca808x_get_supplies(struct phy_device *phydev)
+{
+	struct qca808x_priv *priv = phydev->priv;
+	struct device *dev = &phydev->mdio.dev;
+	struct regulator *reg;
+
+	for (unsigned int i = 0; i < QCA808X_NUM_SUPPLIES; i++) {
+		reg = devm_regulator_get_optional(dev, qca808x_supply_names[i]);
+		if (IS_ERR(reg)) {
+			if (PTR_ERR(reg) == -ENODEV)
+				continue;
+			return dev_err_probe(dev, PTR_ERR(reg),
+					     "failed to get %s supply\n",
+					     qca808x_supply_names[i]);
+		}
+
+		priv->supplies[priv->num_supplies].supply = qca808x_supply_names[i];
+		priv->supplies[priv->num_supplies].consumer = reg;
+		priv->num_supplies++;
+	}
+
+	return 0;
+}
+
+static bool qca808x_supplies_enabled(struct phy_device *phydev)
+{
+	struct qca808x_priv *priv = phydev->priv;
+
+	for (unsigned int i = 0; i < priv->num_supplies; i++)
+		if (regulator_is_enabled(priv->supplies[i].consumer) <= 0)
+			return false;
+
+	return true;
+}
+
+/*
+ * Power the PHY up. If its supplies were off, hold it in reset until they
+ * and the crystal are stable: phylib has already released the reset line by
+ * the time the driver probes, and nothing else does on resume.
+ */
+static int qca808x_power_on(struct phy_device *phydev)
+{
+	struct qca808x_priv *priv = phydev->priv;
+	bool was_on;
+	int ret;
+
+	was_on = qca808x_supplies_enabled(phydev);
+	if (!was_on)
+		phy_device_reset(phydev, 1);
+
+	ret = regulator_bulk_enable(priv->num_supplies, priv->supplies);
+	if (ret)
+		return ret;
+
+	if (!was_on) {
+		fsleep(QCA808X_POWER_ON_DELAY_US);
+		phy_device_reset(phydev, 0);
+	}
+
+	return 0;
+}
+
+static void qca808x_power_off(void *data)
+{
+	struct qca808x_priv *priv = data;
+
+	if (!priv->supplies_off)
+		regulator_bulk_disable(priv->num_supplies, priv->supplies);
+}
+
+/* Power the PHY back up if qca808x_suspend() turned it off */
+static int qca808x_power_restore(struct phy_device *phydev)
+{
+	struct qca808x_priv *priv = phydev->priv;
+	int ret;
+
+	if (!priv->supplies_off)
+		return 0;
+
+	ret = qca808x_power_on(phydev);
+	if (ret)
+		return ret;
+
+	priv->supplies_off = false;
+
+	return 0;
+}
+
 static int qca808x_probe(struct phy_device *phydev)
 {
 	struct device *dev = &phydev->mdio.dev;
@@ -315,6 +421,21 @@ static int qca808x_probe(struct phy_device *phydev)
 
 	phydev->priv = priv;
 	qca808x_parse_dt(phydev);
+
+	ret = qca808x_get_supplies(phydev);
+	if (ret)
+		return ret;
+
+	if (priv->num_supplies) {
+		ret = qca808x_power_on(phydev);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "failed to enable supplies\n");
+
+		ret = devm_add_action_or_reset(dev, qca808x_power_off, priv);
+		if (ret)
+			return ret;
+	}
 
 	wakeup_gpio = devm_gpiod_get_optional(dev, "wakeup", GPIOD_IN);
 	if (IS_ERR(wakeup_gpio))
@@ -465,6 +586,14 @@ static int qca808x_soft_reset(struct phy_device *phydev)
 {
 	int ret;
 
+	/*
+	 * phy_init_hw() calls this first, also when the MDIO bus resumes the
+	 * PHY before phy_resume(), so restore its power here.
+	 */
+	ret = qca808x_power_restore(phydev);
+	if (ret)
+		return ret;
+
 	ret = genphy_soft_reset(phydev);
 	if (ret < 0)
 		return ret;
@@ -606,6 +735,29 @@ static int qca808x_set_wol(struct phy_device *phydev,
 	return 0;
 }
 
+/*
+ * phy_suspend() does not get here while Wake-on-LAN is armed, so the PHY can
+ * be powered off entirely across system sleep. Otherwise, e.g. while the
+ * interface is down, only set BMCR_PDOWN so that the PHY stays accessible.
+ */
+static int qca808x_suspend(struct phy_device *phydev)
+{
+	struct qca808x_priv *priv = phydev->priv;
+	int ret;
+
+	ret = genphy_suspend(phydev);
+	if (ret || !priv->num_supplies || !pm_suspend_in_progress())
+		return ret;
+
+	ret = regulator_bulk_disable(priv->num_supplies, priv->supplies);
+	if (ret)
+		return ret;
+
+	priv->supplies_off = true;
+
+	return 0;
+}
+
 static int qca808x_resume(struct phy_device *phydev)
 {
 	struct qca808x_priv *priv = phydev->priv;
@@ -613,6 +765,17 @@ static int qca808x_resume(struct phy_device *phydev)
 		.wolopts = priv->wolopts,
 	};
 	int ret;
+
+	/*
+	 * The PHY lost its configuration if it was powered off. MACs that
+	 * manage PHY power themselves do not call phy_init_hw() on resume, so
+	 * do it here; it also restores power.
+	 */
+	if (priv->supplies_off) {
+		ret = phy_init_hw(phydev);
+		if (ret)
+			return ret;
+	}
 
 	ret = genphy_resume(phydev);
 	if (ret || !(priv->wolopts & WAKE_MAGIC))
@@ -870,7 +1033,7 @@ static struct phy_driver qca808x_driver[] = {
 	.get_wol		= qca808x_get_wol,
 	.get_features		= qca808x_get_features,
 	.config_aneg		= qca808x_config_aneg,
-	.suspend		= genphy_suspend,
+	.suspend		= qca808x_suspend,
 	.resume			= qca808x_resume,
 	.read_status		= qca808x_read_status,
 	.config_init		= qca808x_config_init,
