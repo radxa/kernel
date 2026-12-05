@@ -2246,6 +2246,13 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 		return -ENODATA;
 	}
 
+	/*
+	 * Resuming a controller retrains its link and waits up to about a
+	 * second for it, also when nothing is connected. Let the controllers
+	 * resume in parallel instead of one after another.
+	 */
+	device_enable_async_suspend(dev);
+
 	pm_runtime_enable(dev);
 	ret = pm_runtime_get_sync(dev);
 	if (ret < 0)
