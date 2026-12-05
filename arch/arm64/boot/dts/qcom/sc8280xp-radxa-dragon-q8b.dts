@@ -1146,6 +1146,11 @@
 						reset-assert-us = <11000>;
 						reset-deassert-us = <70000>;
 
+						avdd18-supply = <&vcc_1v8a>;
+						vdd-supply = <&vcc_1v8a>;
+						vdd18-supply = <&vcc_1v8a>;
+						vdd125-supply = <&vcc_1v8a>;
+
 						qca,led-mode = <2>;
 
 						pinctrl-0 = <&eth_phy0_wol_default>;
@@ -1195,6 +1200,11 @@
 						reset-gpios = <&tc956x_emac0 1 GPIO_ACTIVE_LOW>;
 						reset-assert-us = <11000>;
 						reset-deassert-us = <70000>;
+
+						avdd18-supply = <&vcc_1v8a>;
+						vdd-supply = <&vcc_1v8a>;
+						vdd18-supply = <&vcc_1v8a>;
+						vdd125-supply = <&vcc_1v8a>;
 
 						qca,led-mode = <2>;
 
