@@ -639,6 +639,14 @@ static int tc956x_chip_suspend_noirq(struct device *dev)
 	pci_save_state(pdev);
 	pci_wake_from_d3(pdev, true);
 
+	/*
+	 * Having saved the state, the PCI core will not put the function into a
+	 * low-power state for us. Do it here: a function left in D0 keeps the
+	 * host bridge out of D3cold, and with it the PCIe controller keeps a
+	 * DDR bandwidth vote that blocks DDR low power and CX collapse.
+	 */
+	pci_set_power_state(pdev, PCI_D3hot);
+
 	return 0;
 }
 
