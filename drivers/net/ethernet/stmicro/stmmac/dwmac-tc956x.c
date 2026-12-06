@@ -835,11 +835,14 @@ static int tc956x_plat_dat_init(struct tc956x_data *td)
 	plat->unicast_filter_entries = 32;
 
 	/*
-	 * TC956x has 8 RX queues but we observe significantly reduced RX
-	 * bandwidth if we don't have at least 8k FIFO space per queue, so
-	 * by default we avoid using all the queues.
+	 * A MAC cannot move received frames to the host while the PCIe link
+	 * between the host and the switch upstream port wakes up from a
+	 * low-power state, so its receive FIFO has to hold what arrives in
+	 * the meantime. A flow only gets the FIFO share of its own queue, so
+	 * use a single RX queue with the whole FIFO.
 	 */
-	plat->rx_queues_to_use = 4;
+	plat->rx_queues_to_use = 1;
+	plat->rx_fifo_size = TC956X_RX_FIFO_KB * SZ_1K;
 
 	/*
 	 * TX956x has 8 TX queues but only #0 to #3 work for general IP traffic.
@@ -848,18 +851,13 @@ static int tc956x_plat_dat_init(struct tc956x_data *td)
 	plat->tx_queues_to_use = 4;
 
 	/*
-	 * Oversized FIFOs result in reduced performance in bandwidth tests.
-	 * Limit them to 8KiB per queue, or the total available.
+	 * Oversized TX FIFOs result in reduced performance in bandwidth
+	 * tests. Limit them to 8KiB per queue, or the total available.
 	 */
 	plat->tx_fifo_size =
 		min(TC956X_TX_FIFO_KB, 8 * plat->tx_queues_to_use) * SZ_1K;
-	plat->rx_fifo_size =
-		min(TC956X_RX_FIFO_KB, 8 * plat->rx_queues_to_use) * SZ_1K;
 	if (speed == SPEED_10000) {
-		/* Keep the receive FIFO available to the active DMA channel. */
-		plat->rx_queues_to_use = 1;
 		plat->tx_queues_to_use = 2;
-		plat->rx_fifo_size = 23 * SZ_1K;
 		plat->tx_fifo_size = SZ_16K;
 	}
 	/* Scale the PAUSE headroom with the maximum receive line rate. */
