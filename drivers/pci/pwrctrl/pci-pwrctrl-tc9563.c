@@ -29,6 +29,7 @@
 
 #define TC9563_PORT_L0S_DELAY		0x82496c
 #define TC9563_PORT_L1_DELAY		0x824970
+#define TC9563_PORT_ASPM_L12_SUPPORTED	0x82498c
 
 #define TC9563_EMBEDDED_ETH_DELAY	0x8200d8
 #define TC9563_ETH_L1_DELAY_MASK	GENMASK(27, 18)
@@ -285,6 +286,28 @@ static int tc9563_pwrctrl_set_port_l0s_l1_entry_delay(struct tc9563_pwrctrl *tc9
 	return tc9563_pwrctrl_i2c_write(tc9563->client,
 			is_l1 ? TC9563_PORT_L1_DELAY : TC9563_PORT_L0S_DELAY,
 			units);
+}
+
+/*
+ * The integrated Ethernet MACs cannot pass received frames to the host while
+ * the upstream link wakes up from an L1 substate. Waking up from L1.2 takes
+ * longer than their receive FIFOs can cover at 2.5 Gb/s and above, so do not
+ * advertise ASPM L1.2 on the upstream port when they are in use.
+ */
+static int tc9563_pwrctrl_disable_usp_aspm_l12(struct tc9563_pwrctrl *tc9563)
+{
+	int ret;
+
+	if (tc9563->cfg[TC9563_VDSP].disable_port)
+		return 0;
+
+	ret = tc9563_pwrctrl_i2c_write(tc9563->client, TC9563_PORT_SELECT,
+				       BIT(TC9563_USP));
+	if (ret)
+		return ret;
+
+	return tc9563_pwrctrl_i2c_write(tc9563->client,
+					TC9563_PORT_ASPM_L12_SUPPORTED, 0);
 }
 
 static int tc9563_pwrctrl_set_eth_l0s_l1_entry_delay(struct tc9563_pwrctrl *tc9563,
@@ -571,6 +594,12 @@ static int tc9563_pwrctrl_power_on(struct pci_pwrctrl *pwrctrl)
 			dev_err(dev, "Disabling DFE failed\n");
 			goto power_off;
 		}
+	}
+
+	ret = tc9563_pwrctrl_disable_usp_aspm_l12(tc9563);
+	if (ret) {
+		dev_err(dev, "Disabling ASPM L1.2 on the upstream port failed\n");
+		goto power_off;
 	}
 
 	/* Configure the integrated Ethernet MAC endpoint */
