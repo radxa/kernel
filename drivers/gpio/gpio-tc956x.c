@@ -23,10 +23,12 @@
  */
 
 #include <linux/auxiliary_bus.h>
+#include <linux/bits.h>
 #include <linux/dev_printk.h>
 #include <linux/gpio/driver.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/pm.h>
 #include <linux/regmap.h>
 
 #define DRIVER_NAME		"tc956x-gpio"
@@ -43,15 +45,27 @@
 #define GPIO_OUT1_OFFSET	0x14		/* Output value (32-36) */
 
 /*
+ * The GPIOs whose direction and output value this driver controls: all but
+ * GPIOs 2 and 3, which the PCI power control driver uses, and the reserved
+ * GPIOs 20 and 21.
+ */
+#define GPIO_OWNED0_MASK	(GENMASK(31, 22) | GENMASK(19, 4) | GENMASK(1, 0))
+#define GPIO_OWNED1_MASK	GENMASK(TC956X_GPIO_COUNT - 33, 0)
+
+/*
  * struct tc956x_gpio - Information related to the embedded GPIO controller
  * @chip:		GPIO chip structure
  * @regmap:		MMIO register map for SFR GPIO region access
  * @input_only:		Bitmap indicating which GPIOs are input-only
+ * @saved_en:		Direction registers saved for system sleep
+ * @saved_out:		Output value registers saved for system sleep
  */
 struct tc956x_gpio {
 	struct gpio_chip chip;
 	struct regmap *regmap;
 	DECLARE_BITMAP(input_only, TC956X_GPIO_COUNT);
+	u32 saved_en[2];
+	u32 saved_out[2];
 };
 
 static int tc956x_gpio_get_direction(struct gpio_chip *gc, unsigned int offset)
@@ -186,6 +200,61 @@ static int tc956x_gpio_probe(struct auxiliary_device *adev,
 	return devm_gpiochip_add_data(dev, gc, gpio);
 }
 
+/*
+ * The chip may lose power during system sleep, and all GPIOs are inputs when
+ * it comes back. The PCI function this device belongs to is only accessible
+ * before its noirq suspend callback and after its noirq resume callback, so
+ * save and restore the GPIO state in the same phase. This also restores it
+ * before the consumers of the GPIOs resume.
+ */
+static int tc956x_gpio_suspend_noirq(struct device *dev)
+{
+	struct tc956x_gpio *gpio = dev_get_drvdata(dev);
+	int ret;
+
+	ret = regmap_read(gpio->regmap, GPIO_EN0_OFFSET, &gpio->saved_en[0]);
+	if (ret)
+		return ret;
+
+	ret = regmap_read(gpio->regmap, GPIO_EN1_OFFSET, &gpio->saved_en[1]);
+	if (ret)
+		return ret;
+
+	ret = regmap_read(gpio->regmap, GPIO_OUT0_OFFSET, &gpio->saved_out[0]);
+	if (ret)
+		return ret;
+
+	return regmap_read(gpio->regmap, GPIO_OUT1_OFFSET, &gpio->saved_out[1]);
+}
+
+static int tc956x_gpio_resume_noirq(struct device *dev)
+{
+	struct tc956x_gpio *gpio = dev_get_drvdata(dev);
+	int ret;
+
+	/* Set output values first, then directions */
+	ret = regmap_update_bits(gpio->regmap, GPIO_OUT0_OFFSET,
+				 GPIO_OWNED0_MASK, gpio->saved_out[0]);
+	if (ret)
+		return ret;
+
+	ret = regmap_update_bits(gpio->regmap, GPIO_OUT1_OFFSET,
+				 GPIO_OWNED1_MASK, gpio->saved_out[1]);
+	if (ret)
+		return ret;
+
+	ret = regmap_update_bits(gpio->regmap, GPIO_EN0_OFFSET,
+				 GPIO_OWNED0_MASK, gpio->saved_en[0]);
+	if (ret)
+		return ret;
+
+	return regmap_update_bits(gpio->regmap, GPIO_EN1_OFFSET,
+				  GPIO_OWNED1_MASK, gpio->saved_en[1]);
+}
+
+static DEFINE_NOIRQ_DEV_PM_OPS(tc956x_gpio_pm_ops, tc956x_gpio_suspend_noirq,
+			       tc956x_gpio_resume_noirq);
+
 static const struct auxiliary_device_id tc956x_gpio_ids[] = {
 	{ .name = "tc956x_pci.tc9564-gpio", },
 	{ }
@@ -200,6 +269,7 @@ static struct auxiliary_driver tc956x_gpio_driver = {
 		.name		= DRIVER_NAME,
 		.owner		= THIS_MODULE,
 		.probe_type	= PROBE_PREFER_ASYNCHRONOUS,
+		.pm		= pm_sleep_ptr(&tc956x_gpio_pm_ops),
 	},
 };
 module_auxiliary_driver(tc956x_gpio_driver);
