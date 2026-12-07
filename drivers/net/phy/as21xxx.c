@@ -1552,6 +1552,9 @@ static int as22xxx_probe(struct phy_device *phydev)
 	if (ret)
 		return ret;
 
+	/* The firmware enables the copper PHY when it boots. */
+	priv->copper_enabled = true;
+
 	ret = phy_read_mmd(phydev, MDIO_MMD_VEND1, VEND1_GLB_REG_CPU_CTRL);
 	if (ret < 0)
 		return ret;
@@ -1566,12 +1569,7 @@ static int as22xxx_probe(struct phy_device *phydev)
 		set_bit(index, &priv->led_mask);
 	}
 
-	ret = as22xxx_leds_init(phydev);
-	if (ret)
-		return ret;
-
-	/* Keep the copper link down until the interface is opened. */
-	return phy_suspend(phydev);
+	return as22xxx_leds_init(phydev);
 }
 
 static struct phy_driver as21xxx_drivers[] = {
