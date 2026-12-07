@@ -21,6 +21,7 @@
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_hdcp_helper.h>
 #include <drm/drm_crtc_helper.h>
+#include <drm/drm_connector.h>
 #include <drm/drm_edid.h>
 #include <drm/drm_of.h>
 #include <drm/drm_probe_helper.h>
@@ -276,6 +277,7 @@ struct rockchip_dw_hdmi_qp {
 	u8 force_output;
 	u8 id;
 	bool hpd_stat;
+	bool modeset_pending;
 	enum dw_hdmi_qp_version dw_hdmi_qp_version;
 	bool force_disable_dsc;
 	bool cec_wakeup_supported;
@@ -1031,17 +1033,41 @@ static void dw_hdmi_qp_dsc_configure(struct rockchip_dw_hdmi_qp *hdmi,
 }
 /////////////////////////////////////////////////////////////////////////////////////////
 
+static void repo_request_modeset(struct rockchip_dw_hdmi_qp *hdmi)
+{
+	struct drm_connector *connector = hdmi->sub_dev.connector;
+
+	if (!hdmi->hpd_stat || !connector || !connector->state)
+		return;
+
+	dev_dbg(hdmi->dev, "request full HDMI modeset\n");
+	drm_connector_set_link_status_property(connector,
+					       DRM_MODE_LINK_STATUS_BAD);
+	drm_kms_helper_hotplug_event(hdmi->drm_dev);
+}
+
 static void repo_hpd_event(struct work_struct *p_work)
 {
 	struct rockchip_dw_hdmi_qp *hdmi =
 		container_of(p_work, struct rockchip_dw_hdmi_qp, hpd_work.work);
+	bool modeset_pending = hdmi->modeset_pending;
+	bool frl_mode = hdmi->link_cfg.frl_mode;
 	bool change;
 
+	hdmi->modeset_pending = false;
 	change = drm_helper_hpd_irq_event(hdmi->drm_dev);
 	if (change) {
 		dev_dbg(hdmi->dev, "hpd stat changed:%d\n", hdmi->hpd_stat);
 		dw_hdmi_qp_handle_hpd(hdmi->hdmi_qp, hdmi->hpd_stat);
 		dw_hdmi_qp_cec_set_hpd(hdmi->hdmi_qp, hdmi->hpd_stat, change);
+	}
+
+	if (modeset_pending) {
+		repo_request_modeset(hdmi);
+	} else if (change && hdmi->hpd_stat && frl_mode) {
+		hdmi->modeset_pending = true;
+		mod_delayed_work(system_wq, &hdmi->hpd_work,
+				 msecs_to_jiffies(500));
 	}
 }
 
@@ -5169,6 +5195,8 @@ static int __maybe_unused dw_hdmi_qp_rockchip_resume(struct device *dev)
 	drm_helper_hpd_irq_event(hdmi->drm_dev);
 
 	pm_runtime_get_sync(dev);
+	hdmi->modeset_pending = true;
+	mod_delayed_work(system_wq, &hdmi->hpd_work, msecs_to_jiffies(500));
 
 	return 0;
 }
