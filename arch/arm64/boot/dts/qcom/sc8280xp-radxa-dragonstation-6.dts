@@ -310,6 +310,36 @@
 		regulator-always-on;
 	};
 
+	phy0_dvdd_0v8: regulator-phy0-dvdd-0v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "phy0_dvdd_0v8";
+		regulator-min-microvolt = <800000>;
+		regulator-max-microvolt = <800000>;
+		vin-supply = <&vcc_3v3>;
+		gpio = <&tlmm 182 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		/* The enable input has a 1 ms RC filter */
+		startup-delay-us = <3000>;
+		pinctrl-0 = <&phy0_dvdd_en>;
+		pinctrl-names = "default";
+		regulator-boot-on;
+	};
+
+	phy1_dvdd_0v8: regulator-phy1-dvdd-0v8 {
+		compatible = "regulator-fixed";
+		regulator-name = "phy1_dvdd_0v8";
+		regulator-min-microvolt = <800000>;
+		regulator-max-microvolt = <800000>;
+		vin-supply = <&vcc_3v3>;
+		gpio = <&tlmm 181 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		/* The enable input has a 1 ms RC filter */
+		startup-delay-us = <3000>;
+		pinctrl-0 = <&phy1_dvdd_en>;
+		pinctrl-names = "default";
+		regulator-boot-on;
+	};
+
 	vcc_1v8: regulator-vcc-1v8 {
 		compatible = "regulator-fixed";
 		regulator-name = "vcc_1v8";
@@ -477,6 +507,15 @@
 		pinctrl-names = "default";
 		regulator-always-on;
 		regulator-boot-on;
+	};
+
+	/* Enabled whenever its input is, the enable GPIO is not fitted */
+	vdd12: regulator-vdd12 {
+		compatible = "regulator-fixed";
+		regulator-name = "vdd12";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		vin-supply = <&vcc_5v_s>;
 	};
 
 	usb0-sbu-mux {
@@ -775,15 +814,23 @@
 					clock-frequency = <10000000>;
 					#address-cells = <1>;
 					#size-cells = <0>;
-					reset-gpios = <&qps615_2_emac0 1 GPIO_ACTIVE_LOW>;
-					reset-delay-us = <200000>;
-					reset-post-delay-us = <350000>;
 
 					qps615_2_emac1_phy: ethernet-phy@7 {
 						compatible = "ethernet-phy-id7500.94a1",
 							     "ethernet-phy-ieee802.3-c45";
 						reg = <0x7>;
+						avddh-supply = <&vcc_1v8>;
+						avddl-supply = <&vdd12>;
+						dvdd-supply = <&phy1_dvdd_0v8>;
 						firmware-name = "aeonsemi/as22x1x_fw.bin";
+						/* RESETN has a 1 ms RC filter */
+						reset-assert-us = <10000>;
+						reset-deassert-us = <350000>;
+						reset-gpios = <&qps615_2_emac0 1 GPIO_ACTIVE_LOW>;
+						vd18-sebuff-supply = <&vcc_1v8>;
+						vddio1-supply = <&vcc_1v8>;
+						vddio2-supply = <&vcc_1v8>;
+						xfivdd-supply = <&vdd12>;
 
 						leds {
 							#address-cells = <1>;
@@ -945,15 +992,23 @@
 					clock-frequency = <10000000>;
 					#address-cells = <1>;
 					#size-cells = <0>;
-					reset-gpios = <&qps615_1_emac0 1 GPIO_ACTIVE_LOW>;
-					reset-delay-us = <200000>;
-					reset-post-delay-us = <350000>;
 
 					qps615_1_emac1_phy: ethernet-phy@7 {
 						compatible = "ethernet-phy-id7500.94a1",
 							     "ethernet-phy-ieee802.3-c45";
 						reg = <0x7>;
+						avddh-supply = <&vcc_1v8>;
+						avddl-supply = <&vdd12>;
+						dvdd-supply = <&phy0_dvdd_0v8>;
 						firmware-name = "aeonsemi/as22x1x_fw.bin";
+						/* RESETN has a 1 ms RC filter */
+						reset-assert-us = <10000>;
+						reset-deassert-us = <350000>;
+						reset-gpios = <&qps615_1_emac0 1 GPIO_ACTIVE_LOW>;
+						vd18-sebuff-supply = <&vcc_1v8>;
+						vddio1-supply = <&vcc_1v8>;
+						vddio2-supply = <&vcc_1v8>;
+						xfivdd-supply = <&vdd12>;
 
 						leds {
 							#address-cells = <1>;
@@ -1285,6 +1340,20 @@
 			drive-strength = <2>;
 			bias-pull-up;
 		};
+	};
+
+	phy0_dvdd_en: phy0-dvdd-en-state {
+		pins = "gpio182";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	phy1_dvdd_en: phy1-dvdd-en-state {
+		pins = "gpio181";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
 	};
 
 	tc9563_2_resx_n: tc9563-2-resx-state {
