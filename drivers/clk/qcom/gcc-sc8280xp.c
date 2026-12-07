@@ -7525,6 +7525,9 @@ static void clk_sc8280xp_regs_configure(struct device *dev, struct regmap *regma
 {
 	qcom_branch_set_force_mem_core(regmap, gcc_usb4_sys_clk, true);
 	qcom_branch_set_force_mem_core(regmap, gcc_usb4_1_sys_clk, true);
+	qcom_branch_set_force_mem_core(regmap, gcc_usb30_mp_master_clk, true);
+	qcom_branch_set_force_mem_core(regmap, gcc_usb30_prim_master_clk, true);
+	qcom_branch_set_force_mem_core(regmap, gcc_usb30_sec_master_clk, true);
 }
 
 static const struct qcom_cc_driver_data gcc_sc8280xp_driver_data = {
