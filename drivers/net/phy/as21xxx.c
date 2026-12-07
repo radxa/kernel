@@ -11,6 +11,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/phy.h>
+#include <linux/regulator/consumer.h>
 
 #define VEND1_GLB_REG_CPU_RESET_ADDR_LO_BASEADDR 0x3
 #define VEND1_GLB_REG_CPU_RESET_ADDR_HI_BASEADDR 0x4
@@ -175,6 +176,18 @@
 #define AEON_CPU_CTRL_FW_LOAD		(BIT(4) | BIT(2) | BIT(1) | BIT(0))
 #define AEON_CPU_CTRL_FW_START		BIT(0)
 
+/*
+ * RESETN_PU in the AS22010 datasheet: the reset must stay asserted for at
+ * least 2 ms after the supplies are up.
+ */
+#define AS22XXX_RESETN_PU_US		2000
+
+static const char * const as22xxx_supply_names[] = {
+	"dvdd", "vddio1", "vddio2", "vd18-sebuff", "avddh", "avddl", "xfivdd",
+};
+
+#define AS22XXX_NUM_SUPPLIES		ARRAY_SIZE(as22xxx_supply_names)
+
 enum as21xxx_led_event {
 	VEND1_LED_REG_A_EVENT_ON_10 = 0x0,
 	VEND1_LED_REG_A_EVENT_ON_100,
@@ -214,6 +227,11 @@ struct as21xxx_priv {
 	u16 led_polarity;
 	bool copper_enabled;
 	bool leds_configured;
+	struct regulator_bulk_data supplies[AS22XXX_NUM_SUPPLIES];
+	unsigned int num_supplies;
+	/* Serialize powering the PHY off and on */
+	struct mutex power_lock;
+	bool supplies_off;
 };
 
 static struct as21xxx_led_pattern_info as21xxx_led_supported_pattern[] = {
@@ -648,7 +666,8 @@ static int as22xxx_leds_restore(struct phy_device *phydev)
 	bool changed = false;
 	int ret;
 
-	if (!priv->leds_configured)
+	/* A powered-off PHY gets its LEDs restored when it is powered up. */
+	if (!priv->leds_configured || priv->supplies_off)
 		return 0;
 
 	cfg[AEON_MAX_LEDS] =
@@ -1438,9 +1457,172 @@ static int as22xxx_set_phy_enable(struct phy_device *phydev, bool enable)
 	return 0;
 }
 
+/* Sustain short activity events for 100 ms and blink at about 4 Hz. */
+static int as22xxx_leds_conf(struct phy_device *phydev)
+{
+	return phy_modify_mmd(phydev, MDIO_MMD_VEND1, VEND1_LED_CONF,
+			      VEND1_LED_CONF_SUSTAIN | VEND1_LED_CONFG_BLINK,
+			      FIELD_PREP(VEND1_LED_CONF_SUSTAIN, 3) |
+			      FIELD_PREP(VEND1_LED_CONFG_BLINK, 7));
+}
+
+static int as22xxx_get_supplies(struct phy_device *phydev)
+{
+	struct as21xxx_priv *priv = phydev->priv;
+	struct device *dev = &phydev->mdio.dev;
+	struct regulator *reg;
+
+	for (unsigned int i = 0; i < AS22XXX_NUM_SUPPLIES; i++) {
+		reg = devm_regulator_get_optional(dev, as22xxx_supply_names[i]);
+		if (IS_ERR(reg)) {
+			if (PTR_ERR(reg) == -ENODEV)
+				continue;
+			return dev_err_probe(dev, PTR_ERR(reg),
+					     "failed to get %s supply\n",
+					     as22xxx_supply_names[i]);
+		}
+
+		priv->supplies[priv->num_supplies].supply = as22xxx_supply_names[i];
+		priv->supplies[priv->num_supplies].consumer = reg;
+		priv->num_supplies++;
+	}
+
+	return 0;
+}
+
+/*
+ * Power the PHY up with its reset held until the supplies are stable. The
+ * PHY comes out of reset without firmware, as22xxx_boot() has to follow.
+ */
+static int as22xxx_power_up(struct phy_device *phydev)
+{
+	struct as21xxx_priv *priv = phydev->priv;
+	int ret;
+
+	phy_device_reset(phydev, 1);
+
+	ret = regulator_bulk_enable(priv->num_supplies, priv->supplies);
+	if (ret)
+		return ret;
+
+	fsleep(AS22XXX_RESETN_PU_US);
+	phy_device_reset(phydev, 0);
+
+	return 0;
+}
+
+static int as22xxx_power_down(struct phy_device *phydev)
+{
+	struct as21xxx_priv *priv = phydev->priv;
+	int ret;
+
+	ret = regulator_bulk_disable(priv->num_supplies, priv->supplies);
+	if (ret)
+		return ret;
+
+	phy_device_reset(phydev, 1);
+
+	return 0;
+}
+
+static void as22xxx_power_off(void *data)
+{
+	struct phy_device *phydev = data;
+	struct as21xxx_priv *priv = phydev->priv;
+
+	if (!priv->supplies_off)
+		as22xxx_power_down(phydev);
+}
+
+/* Boot the firmware of a PHY that has just come out of reset. */
+static int as22xxx_boot(struct phy_device *phydev)
+{
+	struct as21xxx_priv *priv = phydev->priv;
+	int ret;
+
+	if (of_property_present(phydev->mdio.dev.of_node, "firmware-name")) {
+		ret = aeon_firmware_load(phydev);
+		if (ret)
+			return ret;
+	}
+
+	ret = read_poll_timeout(aeon_ipc_sync_parity, ret, !ret,
+				0, 10000000, false, phydev, priv);
+	if (ret) {
+		phydev_err(phydev, "timed out waiting for firmware boot\n");
+		return ret;
+	}
+
+	ret = phy_set_bits_mmd(phydev, MDIO_MMD_VEND1, VEND1_PTP_CLK,
+			       VEND1_PTP_CLK_EN);
+	if (ret)
+		return ret;
+
+	/* The firmware enables the copper PHY when it boots. */
+	priv->copper_enabled = true;
+
+	return 0;
+}
+
+/* Power up a PHY that as22xxx_suspend() powered off, and reload its firmware */
+static int as22xxx_power_restore(struct phy_device *phydev)
+{
+	struct as21xxx_priv *priv = phydev->priv;
+	int ret;
+
+	ret = as22xxx_power_up(phydev);
+	if (ret)
+		return ret;
+
+	ret = as22xxx_boot(phydev);
+	if (ret)
+		goto err_power_down;
+
+	if (priv->leds_configured) {
+		ret = as22xxx_leds_conf(phydev);
+		if (ret)
+			goto err_power_down;
+	}
+
+	priv->supplies_off = false;
+
+	return 0;
+
+err_power_down:
+	/* Power the PHY off again, the next resume starts over from power-up */
+	if (as22xxx_power_down(phydev))
+		priv->supplies_off = false;
+
+	return ret;
+}
+
 static int as22xxx_suspend(struct phy_device *phydev)
 {
+	struct as21xxx_priv *priv = phydev->priv;
 	int ret;
+
+	/*
+	 * Without Wake-on-LAN support, a suspended PHY has nothing left to do.
+	 * Powering it off also stops the copper link and the LEDs.
+	 */
+	if (priv->num_supplies) {
+		/*
+		 * phy_stop() and the state machine can both see PHY_HALTED
+		 * and call phy_suspend(), which does not serialize them.
+		 */
+		ret = 0;
+		mutex_lock(&priv->power_lock);
+		if (!priv->supplies_off) {
+			ret = as22xxx_power_down(phydev);
+			if (!ret) {
+				priv->supplies_off = true;
+				priv->copper_enabled = false;
+			}
+		}
+		mutex_unlock(&priv->power_lock);
+
+		return ret;
+	}
 
 	ret = as22xxx_set_phy_enable(phydev, false);
 	if (ret)
@@ -1451,16 +1633,25 @@ static int as22xxx_suspend(struct phy_device *phydev)
 
 static int as22xxx_resume(struct phy_device *phydev)
 {
+	struct as21xxx_priv *priv = phydev->priv;
 	int ret;
 
 	if (!phydev->suspended)
 		return 0;
 
-	ret = as22xxx_set_phy_enable(phydev, true);
+	mutex_lock(&priv->power_lock);
+	if (priv->supplies_off)
+		ret = as22xxx_power_restore(phydev);
+	else
+		ret = as22xxx_set_phy_enable(phydev, true);
+	mutex_unlock(&priv->power_lock);
 	if (ret)
 		return ret;
 
-	/* Enabling the copper PHY resets the LED event selectors to OFF. */
+	/*
+	 * Booting the firmware or enabling the copper PHY resets the LED event
+	 * selectors to OFF.
+	 */
 	return as22xxx_leds_restore(phydev);
 }
 
@@ -1497,11 +1688,7 @@ static int as22xxx_leds_init(struct phy_device *phydev)
 			goto out;
 	}
 
-	/* Sustain short activity events for 100 ms and blink at about 4 Hz. */
-	ret = phy_modify_mmd(phydev, MDIO_MMD_VEND1, VEND1_LED_CONF,
-			     VEND1_LED_CONF_SUSTAIN | VEND1_LED_CONFG_BLINK,
-			     FIELD_PREP(VEND1_LED_CONF_SUSTAIN, 3) |
-			     FIELD_PREP(VEND1_LED_CONFG_BLINK, 7));
+	ret = as22xxx_leds_conf(phydev);
 out:
 	of_node_put(leds);
 	return ret;
@@ -1509,6 +1696,7 @@ out:
 
 static int as22xxx_probe(struct phy_device *phydev)
 {
+	struct device *dev = &phydev->mdio.dev;
 	struct as21xxx_priv *priv;
 	int index, ret;
 
@@ -1530,30 +1718,32 @@ static int as22xxx_probe(struct phy_device *phydev)
 	if (ret)
 		return ret;
 
-	if (of_property_present(phydev->mdio.dev.of_node, "firmware-name")) {
-		ret = aeon_firmware_load(phydev);
+	ret = devm_mutex_init(dev, &priv->power_lock);
+	if (ret)
+		return ret;
+
+	ret = as22xxx_get_supplies(phydev);
+	if (ret)
+		return ret;
+
+	if (priv->num_supplies) {
+		ret = as22xxx_power_up(phydev);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "failed to enable supplies\n");
+
+		ret = devm_add_action_or_reset(dev, as22xxx_power_off, phydev);
 		if (ret)
 			return ret;
 	}
 
-	ret = read_poll_timeout(aeon_ipc_sync_parity, ret, !ret,
-				0, 10000000, false, phydev, priv);
-	if (ret) {
-		phydev_err(phydev, "timed out waiting for firmware boot\n");
+	ret = as22xxx_boot(phydev);
+	if (ret)
 		return ret;
-	}
 
 	ret = aeon_ipc_get_fw_version(phydev);
 	if (ret)
 		return ret;
-
-	ret = phy_set_bits_mmd(phydev, MDIO_MMD_VEND1, VEND1_PTP_CLK,
-			       VEND1_PTP_CLK_EN);
-	if (ret)
-		return ret;
-
-	/* The firmware enables the copper PHY when it boots. */
-	priv->copper_enabled = true;
 
 	ret = phy_read_mmd(phydev, MDIO_MMD_VEND1, VEND1_GLB_REG_CPU_CTRL);
 	if (ret < 0)
