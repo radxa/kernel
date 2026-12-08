@@ -8344,6 +8344,63 @@ static void stmmac_reset_queues_param(struct stmmac_priv *priv)
 }
 
 /**
+ * stmmac_rx_rearm_descriptors - point every RX descriptor at its buffer again
+ * @priv: driver private structure
+ * Description: descriptors that the DMA wrote back before suspend, but that
+ * were not refilled yet, still hold receive status instead of buffer
+ * addresses. Rewrite all of them from the buffer pool before they are given
+ * back to the DMA, allocating any buffer that is missing.
+ * Return: 0 on success, -ENOMEM if a buffer could not be allocated.
+ */
+static int stmmac_rx_rearm_descriptors(struct stmmac_priv *priv)
+{
+	u32 rx_count = priv->plat->rx_queues_to_use;
+	bool buf2 = stmmac_rx_check_buf2_cap(priv);
+	gfp_t gfp = GFP_KERNEL | __GFP_NOWARN;
+	u32 queue;
+	int i;
+
+	if (priv->dma_cap.host_dma_width <= 32)
+		gfp |= GFP_DMA32;
+
+	for (queue = 0; queue < rx_count; queue++) {
+		struct stmmac_rx_queue *rx_q = &priv->dma_conf.rx_queue[queue];
+
+		if (rx_q->xsk_pool)
+			continue;
+
+		for (i = 0; i < priv->dma_conf.dma_rx_size; i++) {
+			struct stmmac_rx_buffer *buf = &rx_q->buf_pool[i];
+			struct dma_desc *p = stmmac_get_rx_desc(priv, rx_q, i);
+
+			if (!buf->page) {
+				buf->page = page_pool_alloc_pages(rx_q->page_pool,
+								  gfp);
+				if (!buf->page)
+					return -ENOMEM;
+				buf->page_offset = stmmac_rx_offset(priv);
+			}
+
+			if (buf2 && !buf->sec_page) {
+				buf->sec_page = page_pool_alloc_pages(rx_q->page_pool,
+								      gfp);
+				if (!buf->sec_page)
+					return -ENOMEM;
+				buf->sec_addr = page_pool_get_dma_addr(buf->sec_page);
+			}
+
+			buf->addr = page_pool_get_dma_addr(buf->page) +
+				    buf->page_offset;
+			stmmac_set_desc_addr(priv, p, buf->addr);
+			stmmac_set_desc_sec_addr(priv, p, buf->sec_addr, buf2);
+			stmmac_refill_desc3(priv, rx_q, p);
+		}
+	}
+
+	return 0;
+}
+
+/**
  * stmmac_resume - resume callback
  * @dev: device pointer
  * Description: when resume this function is invoked to setup the DMA and CORE
@@ -8400,6 +8457,10 @@ int stmmac_resume(struct device *dev)
 	stmmac_reset_queues_param(priv);
 
 	stmmac_free_tx_skbufs(priv);
+	if (stmmac_rx_rearm_descriptors(priv)) {
+		netdev_err(priv->dev, "%s: no RX buffers, resetting\n", __func__);
+		stmmac_global_err(priv);
+	}
 	stmmac_clear_descriptors(priv, &priv->dma_conf);
 
 	ret = stmmac_hw_setup(ndev);
