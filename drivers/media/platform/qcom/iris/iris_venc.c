@@ -449,7 +449,7 @@ int iris_venc_s_param(struct iris_inst *inst, struct v4l2_streamparm *s_parm)
 	struct vb2_queue *src_q = v4l2_m2m_get_src_vq(inst->m2m_ctx);
 	struct v4l2_fract *timeperframe = NULL;
 	u32 default_rate = DEFAULT_FPS;
-	u32 fps;
+	u32 fps, old_rate;
 
 	int ret = 0;
 
@@ -470,11 +470,10 @@ int iris_venc_s_param(struct iris_inst *inst, struct v4l2_streamparm *s_parm)
 	if (!fps)
 		return -EINVAL;
 
-	if (fps > caps->max_frame_rate) {
-		ret = -ENOMEM;
-		goto reset_rate;
-	}
+	if (fps > caps->max_frame_rate)
+		return -ENOMEM;
 
+	old_rate = inst->frame_rate;
 	inst->frame_rate = fps;
 
 	if (vb2_is_streaming(src_q)) {
@@ -489,8 +488,7 @@ int iris_venc_s_param(struct iris_inst *inst, struct v4l2_streamparm *s_parm)
 	return 0;
 
 reset_rate:
-	if (ret)
-		inst->frame_rate = default_rate;
+	inst->frame_rate = old_rate;
 
 	return ret;
 }
