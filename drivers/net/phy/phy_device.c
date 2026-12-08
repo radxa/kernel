@@ -522,7 +522,8 @@ static int phy_scan_fixups(struct phy_device *phydev)
 int genphy_match_phy_device(struct phy_device *phydev,
 			    const struct phy_driver *phydrv)
 {
-	if (phydev->is_c45) {
+	/* A C45 PHY created from a firmware ID has not read its MMD IDs yet */
+	if (phydev->is_c45 && phydev->c45_ids.devices_in_package) {
 		const int num_ids = ARRAY_SIZE(phydev->c45_ids.device_ids);
 		int i;
 
@@ -3705,6 +3706,16 @@ static int phy_probe(struct device *dev)
 
 	if (phydev->drv->probe) {
 		err = phydev->drv->probe(phydev);
+		if (err)
+			goto out;
+	}
+
+	/* A C45 PHY created from the ID in its firmware node may only be
+	 * accessible once its driver has probed, so read its MMDs now.
+	 */
+	if (phydev->is_c45 && !phydev->c45_ids.devices_in_package) {
+		err = get_phy_c45_ids(phydev->mdio.bus, phydev->mdio.addr,
+				      &phydev->c45_ids);
 		if (err)
 			goto out;
 	}
