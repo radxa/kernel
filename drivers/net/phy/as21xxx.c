@@ -1237,7 +1237,7 @@ static int as21xxx_led_set_event(struct phy_device *phydev, u8 index, u16 event)
 	if (index >= AEON_MAX_LEDS)
 		return -EINVAL;
 
-	if (phydev->phy_id == PHY_ID_AS22XXX) {
+	if (phydev->drv->phy_id == PHY_ID_AS22XXX) {
 		u16 old = priv->led_events[index];
 
 		priv->led_events[index] = val;
@@ -1295,7 +1295,7 @@ static int as21xxx_led_hw_control_get(struct phy_device *phydev, u8 index,
 	if (index >= AEON_MAX_LEDS)
 		return -EINVAL;
 
-	if (phydev->phy_id == PHY_ID_AS22XXX) {
+	if (phydev->drv->phy_id == PHY_ID_AS22XXX) {
 		val = priv->led_events[index];
 	} else {
 		val = phy_read_mmd(phydev, MDIO_MMD_VEND1, VEND1_LED_REG(index));
@@ -1360,7 +1360,7 @@ static int as21xxx_led_polarity_set(struct phy_device *phydev, int index,
 	if (led_active_low)
 		val = VEND1_GLB_CPU_CTRL_LED_POLARITY(index);
 
-	if (phydev->phy_id == PHY_ID_AS22XXX) {
+	if (phydev->drv->phy_id == PHY_ID_AS22XXX) {
 		u16 old = priv->led_polarity;
 		int ret;
 
