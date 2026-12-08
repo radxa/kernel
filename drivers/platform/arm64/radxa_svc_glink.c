@@ -59,7 +59,8 @@
 #define RADXA_SVC_CAP_SENSORS		BIT(7)
 #define RADXA_SVC_CAP_SYSTEM_STATE	BIT(9)
 
-#define RADXA_SVC_REQUIRED_CAPS		(RADXA_SVC_CAP_PROFILE | \
+/* Only reported on boards with a fan controlled by the service */
+#define RADXA_SVC_FAN_CAPS		(RADXA_SVC_CAP_PROFILE | \
 					 RADXA_SVC_CAP_FANCTL | \
 					 RADXA_SVC_CAP_FANCTL_CTRL)
 
@@ -224,7 +225,6 @@ static int radxa_svc_check_version(struct device *dev,
 				   const struct radxa_svc_version_resp *resp,
 				   u32 *caps)
 {
-	u32 missing_caps;
 	u16 major;
 
 	major = le16_to_cpu(resp->major);
@@ -234,12 +234,6 @@ static int radxa_svc_check_version(struct device *dev,
 		return dev_err_probe(dev, -EPROTONOSUPPORT,
 				     "unsupported service major version %u\n",
 				     major);
-
-	missing_caps = RADXA_SVC_REQUIRED_CAPS & ~*caps;
-	if (missing_caps)
-		return dev_err_probe(dev, -ENODEV,
-				     "service missing required caps 0x%08x\n",
-				     missing_caps);
 
 	return 0;
 }
@@ -1188,10 +1182,12 @@ static int radxa_svc_rpmsg_probe(struct rpmsg_device *rpdev)
 	if (ret)
 		dev_warn(&rpdev->dev, "failed to report active state: %d\n", ret);
 
-	ret = radxa_svc_hwmon_init(svc);
-	if (ret)
-		return dev_err_probe(&rpdev->dev, ret,
-				     "failed to register hwmon\n");
+	if ((svc->caps & RADXA_SVC_FAN_CAPS) == RADXA_SVC_FAN_CAPS) {
+		ret = radxa_svc_hwmon_init(svc);
+		if (ret)
+			return dev_err_probe(&rpdev->dev, ret,
+					     "failed to register hwmon\n");
+	}
 
 	ret = radxa_svc_sensor_hwmon_init(svc);
 	if (ret)
