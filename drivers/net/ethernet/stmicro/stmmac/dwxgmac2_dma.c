@@ -354,7 +354,10 @@ static int dwxgmac2_dma_interrupt(struct stmmac_priv *priv,
 		}
 		if (unlikely(intr_status & XGMAC_FBE)) {
 			x->fatal_bus_error_irq++;
-			ret |= tx_hard_error;
+			dev_err_ratelimited(priv->device,
+					    "DMA channel %u fatal bus error, status %#x\n",
+					    chan, readl(ioaddr + XGMAC_DMA_CH_STATUS(chan)));
+			ret |= dma_fatal_error;
 		}
 	}
 
