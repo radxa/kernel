@@ -514,9 +514,21 @@ static int tc9563_pwrctrl_power_on(struct pci_pwrctrl *pwrctrl)
 
 	fsleep(TC9563_OSC_STAB_DELAY_US);
 
+	/*
+	 * The first I2C transfer after the switch leaves reset sometimes
+	 * stalls with SDA held low by the switch until the controller times
+	 * out. The bus is idle again after that, and the next transfer
+	 * succeeds, so retry once.
+	 */
 	ret = tc9563_pwrctrl_assert_deassert_reset(tc9563, false);
-	if (ret)
+	if (ret) {
+		dev_warn(dev, "First I2C access failed (%d), retrying\n", ret);
+		ret = tc9563_pwrctrl_assert_deassert_reset(tc9563, false);
+	}
+	if (ret) {
+		dev_err(dev, "Accessing the switch over I2C failed: %d\n", ret);
 		goto power_off;
+	}
 
 	for (i = 0; i < TC9563_MAX; i++) {
 		cfg = &tc9563->cfg[i];
