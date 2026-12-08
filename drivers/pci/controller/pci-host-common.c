@@ -277,7 +277,12 @@ static int __pci_host_common_d3cold_possible(struct pci_dev *pdev,
 	if (pdev->current_state != PCI_D3hot)
 		*flags &= ~PCI_HOST_D3COLD_ALLOWED;
 
-	if (device_may_wakeup(&pdev->dev)) {
+	/*
+	 * A bridge, e.g. a Root Port with a WAKE# GPIO, only forwards the wake
+	 * events of the devices below it. Whether those need power is decided
+	 * by the devices themselves.
+	 */
+	if (!pci_is_bridge(pdev) && device_may_wakeup(&pdev->dev)) {
 		if (pci_pme_capable(pdev, PCI_D3cold))
 			*flags |= PCI_HOST_PME_D3COLD_CAPABLE;
 		else
