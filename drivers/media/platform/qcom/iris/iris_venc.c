@@ -446,6 +446,7 @@ int iris_venc_s_selection(struct iris_inst *inst, struct v4l2_selection *s)
 int iris_venc_s_param(struct iris_inst *inst, struct v4l2_streamparm *s_parm)
 {
 	struct platform_inst_caps *caps = inst->core->iris_platform_data->inst_caps;
+	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
 	struct vb2_queue *src_q = v4l2_m2m_get_src_vq(inst->m2m_ctx);
 	struct v4l2_fract *timeperframe = NULL;
 	u32 default_rate = DEFAULT_FPS;
@@ -473,22 +474,31 @@ int iris_venc_s_param(struct iris_inst *inst, struct v4l2_streamparm *s_parm)
 	if (fps > caps->max_frame_rate)
 		return -ENOMEM;
 
+	mutex_lock(&inst->lock);
+
 	old_rate = inst->frame_rate;
 	inst->frame_rate = fps;
 
 	if (vb2_is_streaming(src_q)) {
 		ret = iris_check_core_mbpf(inst);
-		if (ret)
-			goto reset_rate;
-		ret = iris_check_core_mbps(inst);
-		if (ret)
-			goto reset_rate;
+		if (!ret)
+			ret = iris_check_core_mbps(inst);
 	}
 
-	return 0;
+	/*
+	 * The firmware gets the frame rate with the bitstream port settings
+	 * at CAPTURE STREAMON, and its rate control budgets each frame from
+	 * it. Once that has happened, send a new rate directly: the stateful
+	 * encoder interface allows changing it while encoding.
+	 */
+	if (!ret && fps != old_rate &&
+	    (inst->state == IRIS_INST_OUTPUT_STREAMING || inst->state == IRIS_INST_STREAMING))
+		ret = hfi_ops->session_set_frame_rate(inst);
 
-reset_rate:
-	inst->frame_rate = old_rate;
+	if (ret)
+		inst->frame_rate = old_rate;
+
+	mutex_unlock(&inst->lock);
 
 	return ret;
 }

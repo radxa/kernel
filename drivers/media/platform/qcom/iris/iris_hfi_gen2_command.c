@@ -1390,10 +1390,16 @@ static int iris_hfi_gen2_session_release_buffer(struct iris_inst *inst, struct i
 					inst_hfi_gen2->packet->size);
 }
 
+static int iris_hfi_gen2_session_set_frame_rate(struct iris_inst *inst)
+{
+	return iris_hfi_gen2_set_frame_rate(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
+}
+
 static const struct iris_hfi_session_ops iris_hfi_gen2_session_ops = {
 	.session_open = iris_hfi_gen2_session_open,
 	.session_set_config_params = iris_hfi_gen2_session_set_config_params,
 	.session_set_property = iris_hfi_gen2_session_set_property,
+	.session_set_frame_rate = iris_hfi_gen2_session_set_frame_rate,
 	.session_start = iris_hfi_gen2_session_start,
 	.session_queue_buf = iris_hfi_gen2_session_queue_buffer,
 	.session_release_buf = iris_hfi_gen2_session_release_buffer,
