@@ -1031,7 +1031,7 @@
 			};
 
 			cpuss0_alert2: trip-point2 {
-				temperature = <80000>;
+				temperature = <75000>;
 				hysteresis = <5000>;
 				type = "passive";
 			};
@@ -1068,7 +1068,7 @@
 			};
 
 			cpuss1_alert2: trip-point2 {
-				temperature = <80000>;
+				temperature = <75000>;
 				hysteresis = <5000>;
 				type = "passive";
 			};
@@ -1113,52 +1113,52 @@
 };
 
 &gpuss0_alert0 {
-	temperature = <75000>;
+	temperature = <70000>;
 	hysteresis = <5000>;
 };
 
 &gpuss1_alert0 {
-	temperature = <75000>;
+	temperature = <70000>;
 	hysteresis = <5000>;
 };
 
 &cpu0_alert0 {
-	temperature = <75000>;
+	temperature = <70000>;
 	hysteresis = <5000>;
 };
 
 &cpu1_alert0 {
-	temperature = <75000>;
+	temperature = <70000>;
 	hysteresis = <5000>;
 };
 
 &cpu2_alert0 {
-	temperature = <75000>;
+	temperature = <70000>;
 	hysteresis = <5000>;
 };
 
 &cpu3_alert0 {
-	temperature = <75000>;
+	temperature = <70000>;
 	hysteresis = <5000>;
 };
 
 &cpu4_alert0 {
-	temperature = <75000>;
+	temperature = <70000>;
 	hysteresis = <5000>;
 };
 
 &cpu5_alert0 {
-	temperature = <75000>;
+	temperature = <70000>;
 	hysteresis = <5000>;
 };
 
 &cpu6_alert0 {
-	temperature = <75000>;
+	temperature = <70000>;
 	hysteresis = <5000>;
 };
 
 &cpu7_alert0 {
-	temperature = <75000>;
+	temperature = <70000>;
 	hysteresis = <5000>;
 };
 
