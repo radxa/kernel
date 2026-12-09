@@ -881,6 +881,8 @@
 	pinctrl-names = "default";
 	pinctrl-0 = <&pcie0_default_state>;
 
+	max-link-speed = <3>;
+
 	status = "okay";
 };
 
