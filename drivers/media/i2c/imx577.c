@@ -16,6 +16,7 @@
  * V0.0X01.0X04 add dgain ctrl
  * V0.0X01.0X05 fix 4056*3040 HDRx2 30fps
  * V0.0X01.0X06 add two-lane RAW10 modes
+ * V0.0X01.0X07 add four-lane frame interval selection
  *
  */
 
@@ -43,7 +44,7 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/rk-preisp.h>
 
-#define DRIVER_VERSION			KERNEL_VERSION(0, 0x01, 0x06)
+#define DRIVER_VERSION			KERNEL_VERSION(0, 0x01, 0x07)
 
 #ifndef V4L2_CID_DIGITAL_GAIN
 #define V4L2_CID_DIGITAL_GAIN		V4L2_CID_GAIN
@@ -1995,15 +1996,46 @@ static int imx577_2lane_update_controls(struct imx577 *imx577)
 	return __v4l2_ctrl_s_ctrl_int64(imx577->pixel_rate, IMX577_2LANE_VT_PIXEL_RATE);
 }
 
+static int imx577_4lane_update_controls(struct imx577 *imx577)
+{
+	const struct imx577_mode *mode = imx577->cur_mode;
+	u32 lane_num = imx577->bus_cfg.bus.mipi_csi2.num_data_lanes;
+	s64 hblank = mode->hts_def - mode->width;
+	s64 vblank = mode->vts_def - mode->height;
+	u64 pixel_rate;
+	int ret;
+
+	ret = __v4l2_ctrl_modify_range(imx577->hblank, hblank,
+				       hblank, 1, hblank);
+	if (ret)
+		return ret;
+	ret = __v4l2_ctrl_modify_range(imx577->vblank, vblank,
+				       IMX577_4LANE_VTS_MAX - mode->height,
+				       1, vblank);
+	if (ret)
+		return ret;
+
+	/* Restore the selected mode's nominal frame interval. */
+	imx577->cur_vts = mode->vts_def;
+	ret = __v4l2_ctrl_s_ctrl(imx577->vblank, vblank);
+	if (ret)
+		return ret;
+
+	pixel_rate = (u32)imx577->link_freq_menu[mode->link_freq_idx] /
+		     mode->bpp * 2 * lane_num;
+	ret = __v4l2_ctrl_s_ctrl_int64(imx577->pixel_rate, pixel_rate);
+	if (ret)
+		return ret;
+
+	return __v4l2_ctrl_s_ctrl(imx577->link_freq, mode->link_freq_idx);
+}
+
 static int imx577_set_fmt(struct v4l2_subdev *sd,
 			   struct v4l2_subdev_state *sd_state,
 			  struct v4l2_subdev_format *fmt)
 {
 	struct imx577 *imx577 = to_imx577(sd);
 	const struct imx577_mode *mode;
-	s64 h_blank, vblank_def;
-	u64 pixel_rate = 0;
-	u32 lane_num = imx577->bus_cfg.bus.mipi_csi2.num_data_lanes;
 	int ret = 0;
 
 	if (imx577_is_2lane(imx577) && fmt->pad)
@@ -2035,21 +2067,7 @@ static int imx577_set_fmt(struct v4l2_subdev *sd,
 			ret = imx577_2lane_update_controls(imx577);
 			goto unlock;
 		}
-		imx577->cur_vts = imx577->cur_mode->vts_def;
-		h_blank = mode->hts_def - mode->width;
-		__v4l2_ctrl_modify_range(imx577->hblank, h_blank,
-					 h_blank, 1, h_blank);
-		vblank_def = mode->vts_def - mode->height;
-		__v4l2_ctrl_modify_range(imx577->vblank, vblank_def,
-					 IMX577_4LANE_VTS_MAX - mode->height,
-					 1, vblank_def);
-		pixel_rate = (u32)imx577->link_freq_menu[mode->link_freq_idx] /
-			     mode->bpp * 2 * lane_num;
-
-		__v4l2_ctrl_s_ctrl_int64(imx577->pixel_rate,
-					 pixel_rate);
-		__v4l2_ctrl_s_ctrl(imx577->link_freq,
-				   mode->link_freq_idx);
+		ret = imx577_4lane_update_controls(imx577);
 	}
 
 unlock:
@@ -2166,6 +2184,70 @@ static int imx577_g_frame_interval(struct v4l2_subdev *sd,
 	mutex_unlock(&imx577->mutex);
 
 	return 0;
+}
+
+static int imx577_s_frame_interval(struct v4l2_subdev *sd,
+				    struct v4l2_subdev_frame_interval *fi)
+{
+	struct imx577 *imx577 = to_imx577(sd);
+	const struct imx577_mode *cur_mode;
+	const struct imx577_mode *mode = NULL;
+	u32 req_fps, mode_fps, best_diff = UINT_MAX;
+	unsigned int i;
+	int ret = 0;
+
+	if (fi->pad || !fi->interval.numerator || !fi->interval.denominator)
+		return -EINVAL;
+	if (imx577_is_2lane(imx577))
+		return -EINVAL;
+
+	req_fps = DIV_ROUND_CLOSEST(fi->interval.denominator,
+				    fi->interval.numerator);
+
+	mutex_lock(&imx577->mutex);
+	cur_mode = imx577->cur_mode;
+	for (i = 0; i < imx577->cfg_num; i++) {
+		const struct imx577_mode *candidate = &imx577->supported_modes[i];
+		u32 diff;
+
+		if (candidate->width != cur_mode->width ||
+		    candidate->height != cur_mode->height ||
+		    candidate->bus_fmt != cur_mode->bus_fmt ||
+		    candidate->hdr_mode != cur_mode->hdr_mode)
+			continue;
+
+		mode_fps = DIV_ROUND_CLOSEST(candidate->max_fps.denominator,
+					     candidate->max_fps.numerator);
+		diff = abs((int)mode_fps - (int)req_fps);
+		if (diff < best_diff) {
+			best_diff = diff;
+			mode = candidate;
+		}
+	}
+
+	if (!mode) {
+		ret = -EINVAL;
+		goto unlock;
+	}
+	if (imx577->streaming && mode != cur_mode) {
+		ret = -EBUSY;
+		goto unlock;
+	}
+
+	if (mode != cur_mode) {
+		imx577->cur_mode = mode;
+		ret = imx577_4lane_update_controls(imx577);
+		if (ret) {
+			imx577->cur_mode = cur_mode;
+			imx577_4lane_update_controls(imx577);
+			goto unlock;
+		}
+	}
+	fi->interval = mode->max_fps;
+
+unlock:
+	mutex_unlock(&imx577->mutex);
+	return ret;
 }
 
 static void imx577_get_module_inf(struct imx577 *imx577,
@@ -2975,6 +3057,7 @@ static const struct v4l2_subdev_core_ops imx577_core_ops = {
 static const struct v4l2_subdev_video_ops imx577_video_ops = {
 	.s_stream = imx577_s_stream,
 	.g_frame_interval = imx577_g_frame_interval,
+	.s_frame_interval = imx577_s_frame_interval,
 };
 
 static const struct v4l2_subdev_pad_ops imx577_pad_ops = {
