@@ -598,19 +598,19 @@
 
 		cpu_fan: fan@0 {
 			reg = <0>;
-			pwms = <&emc2303 35000 0 1>;
+			pwms = <&emc2303 26000 0 1>;
 			#cooling-cells = <2>;
 		};
 
 		ssd_fan: fan@1 {
 			reg = <1>;
-			pwms = <&emc2303 25000 0 1>;
+			pwms = <&emc2303 26000 0 1>;
 			#cooling-cells = <2>;
 		};
 
 		ssd_fan2: fan@2 {
 			reg = <2>;
-			pwms = <&emc2303 25000 0 1>;
+			pwms = <&emc2303 26000 0 1>;
 			#cooling-cells = <2>;
 		};
 	};
