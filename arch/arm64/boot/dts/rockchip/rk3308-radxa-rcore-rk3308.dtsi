@@ -58,6 +58,16 @@
 		regulator-max-microvolt = <3300000>;
 	};
 
+	vccio_sd: vccio-sd {
+		compatible = "regulator-fixed";
+		regulator-name = "vccio_sd";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&gpio3 RK_PB2 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+	};
+
 	vcc_ddr: vcc-ddr {
 		compatible = "regulator-fixed";
 		regulator-name = "vcc_ddr";
@@ -96,7 +106,7 @@
 	cap-sd-highspeed;
 	disable-wp;
 	vmmc-supply = <&vcc_sd>;
-	vqmmc-supply = <&vcc_io>;
+	vqmmc-supply = <&vccio_sd>;
 	pinctrl-names = "default";
 	pinctrl-0 = <&sdmmc_clk &sdmmc_cmd &sdmmc_det &sdmmc_bus4>;
 	card-detect-delay = <800>;
