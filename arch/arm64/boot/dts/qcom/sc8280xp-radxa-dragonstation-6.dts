@@ -1383,7 +1383,6 @@
 	vcc-max-microamp = <1100000>;
 	vccq-supply = <&vreg_l3d>;
 	vccq-max-microamp = <1200000>;
-	limit-hs-gear = <3>;
 	status = "okay";
 };
 
