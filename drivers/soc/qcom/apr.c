@@ -268,6 +268,8 @@ static int gpr_do_rx_callback(struct packet_router *gpr, struct apr_rx_buf *abuf
 	unsigned long flags;
 	void *buf = abuf->buf;
 	int len = abuf->len;
+	gpr_port_cb callback;
+	void *priv;
 
 	hdr = buf;
 	ver = hdr->version;
@@ -298,16 +300,18 @@ static int gpr_do_rx_callback(struct packet_router *gpr, struct apr_rx_buf *abuf
 
 	spin_lock_irqsave(&gpr->svcs_lock, flags);
 	svc = idr_find(&gpr->svcs_idr, hdr->dest_port);
-	spin_unlock_irqrestore(&gpr->svcs_lock, flags);
-
 	if (!svc) {
+		spin_unlock_irqrestore(&gpr->svcs_lock, flags);
 		dev_err(gpr->dev, "GPR: Port(%x) is not registered\n",
 			hdr->dest_port);
 		return -EINVAL;
 	}
+	callback = svc->callback;
+	priv = svc->priv;
+	spin_unlock_irqrestore(&gpr->svcs_lock, flags);
 
-	if (READ_ONCE(svc->callback))
-		READ_ONCE(svc->callback)(&resp, svc->priv, 0);
+	if (callback)
+		callback(&resp, priv, 0);
 
 	return 0;
 }
@@ -365,26 +369,23 @@ static int apr_device_probe(struct device *dev)
 {
 	struct apr_device *adev = to_apr_device(dev);
 	struct apr_driver *adrv = to_apr_driver(dev->driver);
-	struct packet_router *apr = dev_get_drvdata(dev->parent);
+	struct packet_router *apr = adev->svc.pr;
+	unsigned long flags;
 	int ret;
 
-	if (apr->type == PR_TYPE_GPR)
-		WRITE_ONCE(adev->svc.callback, adrv->gpr_callback);
+	spin_lock_irqsave(&apr->svcs_lock, flags);
+	adev->svc.callback = adrv->gpr_callback;
+	spin_unlock_irqrestore(&apr->svcs_lock, flags);
 
 	ret = adrv->probe(adev);
 	if (ret) {
-		if (apr->type == PR_TYPE_GPR) {
-			WRITE_ONCE(adev->svc.callback, NULL);
-			flush_workqueue(apr->rxwq);
-		}
-
-		return ret;
+		spin_lock_irqsave(&apr->svcs_lock, flags);
+		adev->svc.callback = NULL;
+		spin_unlock_irqrestore(&apr->svcs_lock, flags);
+		flush_workqueue(apr->rxwq);
 	}
 
-	if (apr->type != PR_TYPE_GPR)
-		WRITE_ONCE(adev->svc.callback, adrv->gpr_callback);
-
-	return 0;
+	return ret;
 }
 
 static void apr_device_remove(struct device *dev)
