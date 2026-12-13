@@ -7853,44 +7853,39 @@
 						dma-coherent;
 					};
 
-					compute-cb@9 {
+					/* note: compute-cb@9 is secure */
+
+					compute-cb@b {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <9>;
+						reg = <0xb>;
 						iommus = <&apps_smmu 0x318b 0x0420>;
 						dma-coherent;
 					};
 
-					compute-cb@10 {
+					compute-cb@c {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <10>;
-						iommus = <&apps_smmu 0x318b 0x0420>;
-						dma-coherent;
-					};
-
-					compute-cb@11 {
-						compatible = "qcom,fastrpc-compute-cb";
-						reg = <11>;
+						reg = <0xc>;
 						iommus = <&apps_smmu 0x318c 0x0420>;
 						dma-coherent;
 					};
 
-					compute-cb@12 {
+					compute-cb@d {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <12>;
+						reg = <0xd>;
 						iommus = <&apps_smmu 0x318d 0x0420>;
 						dma-coherent;
 					};
 
-					compute-cb@13 {
+					compute-cb@e {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <13>;
+						reg = <0xe>;
 						iommus = <&apps_smmu 0x318e 0x0420>;
 						dma-coherent;
 					};
 
-					compute-cb@14 {
+					compute-cb@f {
 						compatible = "qcom,fastrpc-compute-cb";
-						reg = <14>;
+						reg = <0xf>;
 						iommus = <&apps_smmu 0x318f 0x0420>;
 						dma-coherent;
 					};
