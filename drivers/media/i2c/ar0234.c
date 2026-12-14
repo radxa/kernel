@@ -16,6 +16,7 @@
 #include <linux/i2c.h>
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
+#include <linux/regulator/consumer.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/sysfs.h>
@@ -174,6 +175,7 @@ struct ar0234 {
 	struct i2c_client	*client;
 
 	struct gpio_desc	*reset_gpio;
+	struct regulator	*power_supply;
 
 	struct v4l2_subdev	subdev;
 	struct media_pad	pad;
@@ -189,6 +191,7 @@ struct ar0234 {
 	struct v4l2_ctrl	*test_pattern;
 	struct mutex		mutex;
 	bool			streaming;
+	bool			quick_paused;
 	bool			power_on;
 	const struct ar0234_mode *cur_mode;
 	u32 		cfg_num;
@@ -763,8 +766,11 @@ static int ar0234_set_stream_reg(struct ar0234 *ar0234, bool on)
 		ret = -EPIPE;
 	else if (tm != AR0234_TRIGGER_MODE_OFF)
 		ret = -EOPNOTSUPP;
-	else
+	else {
 		ret = ar0234_mode_select(ar0234, on);
+		if (!ret)
+			ar0234->quick_paused = !on;
+	}
 	mutex_unlock(&ar0234->mutex);
 
 	return ret;
@@ -870,17 +876,37 @@ static int __ar0234_power_on(struct ar0234 *ar0234)
 		}
 	}
 
+	if (ar0234->power_supply) {
+		ret = regulator_enable(ar0234->power_supply);
+		if (ret) {
+			if (ar0234->xvclk)
+				clk_disable_unprepare(ar0234->xvclk);
+			return dev_err_probe(dev, ret, "failed to enable power supply\n");
+		}
+	}
+
 	gpiod_set_value_cansleep(ar0234->reset_gpio, 1);
 	msleep(AR0234_POWER_ON_DELAY_MS);
 
 	return 0;
 }
 
-static void __ar0234_power_off(struct ar0234 *ar0234)
+static int __ar0234_power_off(struct ar0234 *ar0234)
 {
+	int ret;
+
+	if (ar0234->power_supply) {
+		ret = regulator_disable(ar0234->power_supply);
+		if (ret) {
+			dev_err(&ar0234->client->dev,
+				"failed to disable power supply: %d\n", ret);
+			return ret;
+		}
+	}
 	gpiod_set_value_cansleep(ar0234->reset_gpio, 0);
 	if (ar0234->xvclk)
 		clk_disable_unprepare(ar0234->xvclk);
+	return 0;
 }
 
 static int ar0234_s_power(struct v4l2_subdev *sd, int on)
@@ -1110,7 +1136,7 @@ static int __ar0234_start_stream(struct ar0234 *ar0234)
 
 	/* Enter streaming mode (or trigger mode) */
 	if (tm == AR0234_TRIGGER_MODE_OFF) {
-		ret = ar0234_mode_select(ar0234, true);
+		ret = ar0234_mode_select(ar0234, !ar0234->quick_paused);
 		if (ret)
 			dev_err(&ar0234->client->dev, "AR0234: failed to set stream on\n");
 	} else {
@@ -1157,6 +1183,7 @@ static int ar0234_s_stream(struct v4l2_subdev *sd, int on)
 			goto unlock_and_return;
 		}
 
+		ar0234->quick_paused = false;
 		ret = __ar0234_start_stream(ar0234);
 		if (ret) {
 			v4l2_err(sd, "AR0234: start stream failed\n");
@@ -1658,6 +1685,16 @@ static int ar0234_probe(struct i2c_client *client)
 		goto err_destroy_mutex;
 	}
 
+	ar0234->power_supply = devm_regulator_get_optional(dev, "power");
+	if (IS_ERR(ar0234->power_supply)) {
+		ret = PTR_ERR(ar0234->power_supply);
+		if (ret != -ENODEV) {
+			dev_err_probe(dev, ret, "failed to get power supply\n");
+			goto err_destroy_mutex;
+		}
+		ar0234->power_supply = NULL;
+	}
+
 	ret = __ar0234_power_on(ar0234);
 	if (ret)
 		goto err_destroy_mutex;
@@ -1761,8 +1798,7 @@ static int ar0234_runtime_suspend(struct device *dev)
 	struct v4l2_subdev *sd = i2c_get_clientdata(client);
 	struct ar0234 *ar0234 = to_ar0234(sd);
 
-	__ar0234_power_off(ar0234);
-	return 0;
+	return __ar0234_power_off(ar0234);
 }
 
 static int ar0234_runtime_resume(struct device *dev)
@@ -1774,7 +1810,67 @@ static int ar0234_runtime_resume(struct device *dev)
 	return __ar0234_power_on(ar0234);
 }
 
+static int __maybe_unused ar0234_suspend(struct device *dev)
+{
+	struct ar0234 *ar0234 = to_ar0234(dev_get_drvdata(dev));
+	int ret;
+
+	mutex_lock(&ar0234->mutex);
+	if (ar0234->streaming) {
+		ret = __ar0234_stop_stream(ar0234);
+		if (ret)
+			goto unlock;
+	}
+
+	/* Preserve the stream/power references across the system sleep. */
+	ret = pm_runtime_force_suspend(dev);
+	if (ret && ar0234->streaming) {
+		int err = __ar0234_start_stream(ar0234);
+
+		if (err)
+			dev_err(dev, "failed to restore stream after suspend error: %d\n", err);
+	}
+unlock:
+	mutex_unlock(&ar0234->mutex);
+	return ret;
+}
+
+static int __maybe_unused ar0234_resume(struct device *dev)
+{
+	struct ar0234 *ar0234 = to_ar0234(dev_get_drvdata(dev));
+	int ret;
+
+	mutex_lock(&ar0234->mutex);
+	ret = pm_runtime_force_resume(dev);
+	if (!ret && ar0234->streaming) {
+		ret = __ar0234_start_stream(ar0234);
+		if (ret)
+			__ar0234_stop_stream(ar0234);
+	}
+	if (ret && ar0234->streaming) {
+		ar0234->streaming = false;
+		__v4l2_ctrl_grab(ar0234->hflip, false);
+		__v4l2_ctrl_grab(ar0234->vflip, false);
+		pm_runtime_put(dev);
+		dev_err(dev, "failed to resume stream: %d\n", ret);
+	}
+	mutex_unlock(&ar0234->mutex);
+	return ret;
+}
+
+static void ar0234_shutdown(struct i2c_client *client)
+{
+	struct ar0234 *ar0234 = to_ar0234(i2c_get_clientdata(client));
+
+	pm_runtime_disable(&client->dev);
+	mutex_lock(&ar0234->mutex);
+	if (!pm_runtime_status_suspended(&client->dev))
+		__ar0234_power_off(ar0234);
+	mutex_unlock(&ar0234->mutex);
+}
+
 static const struct dev_pm_ops ar0234_pm_ops = {
+	SET_SYSTEM_SLEEP_PM_OPS(ar0234_suspend, ar0234_resume)
 	SET_RUNTIME_PM_OPS(ar0234_runtime_suspend,
 			   ar0234_runtime_resume, NULL)
 };
@@ -1800,6 +1896,7 @@ static struct i2c_driver ar0234_i2c_driver = {
 	},
 	.probe		= &ar0234_probe,
 	.remove		= &ar0234_remove,
+	.shutdown	= &ar0234_shutdown,
 	.id_table	= ar0234_match_id,
 };
 
