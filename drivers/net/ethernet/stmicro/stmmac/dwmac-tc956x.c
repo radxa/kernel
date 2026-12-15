@@ -20,6 +20,7 @@
 #include <linux/pcs/pcs-xpcs.h>
 #include <linux/phy.h>
 #include <linux/regmap.h>
+#include <linux/rtnetlink.h>
 #include <linux/stmmac.h>
 #include <linux/types.h>
 #include <linux/units.h>
@@ -1030,13 +1031,25 @@ static void tc956x_dwmac_remove(struct auxiliary_device *adev)
 
 static void tc956x_dwmac_shutdown(struct auxiliary_device *adev)
 {
-	struct device *dev = &adev->dev;
-	int ret;
+	struct net_device *ndev = dev_get_drvdata(&adev->dev);
+	struct stmmac_priv *priv = netdev_priv(ndev);
 
-	ret = stmmac_suspend(dev);
-	if (ret)
-		dev_warn(dev, "failed to suspend MAC during shutdown: %d\n",
-			 ret);
+	/*
+	 * The MAC, its MDIO bus and the PHY behind it are only reachable
+	 * through the PCIe link, which the host controller takes down later
+	 * in the shutdown sequence. Close the interface so that phylink stops
+	 * and disconnects the PHY and nothing touches the device afterwards.
+	 * stmmac_suspend() is not enough: with MAC Wake-on-LAN enabled it
+	 * leaves the PHY state machine running, and its MDIO polling then
+	 * faults on the dead link.
+	 */
+	rtnl_lock();
+	if (netif_running(ndev))
+		dev_close(ndev);
+	netif_device_detach(ndev);
+	rtnl_unlock();
+
+	tc956x_mac_disable(priv->plat->bsp_priv);
 }
 
 static const struct auxiliary_device_id tc956x_dwmac_ids[] = {
