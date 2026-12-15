@@ -328,8 +328,8 @@ static int qca808x_probe(struct phy_device *phydev)
 					     "failed to map wakeup GPIO\n");
 
 		ret = devm_request_irq(dev, priv->wake_irq, qca808x_wake_irq,
-				       IRQF_TRIGGER_FALLING | IRQF_NO_AUTOEN,
-				       dev_name(dev), phydev);
+				       IRQF_TRIGGER_FALLING, dev_name(dev),
+				       phydev);
 		if (ret)
 			return dev_err_probe(dev, ret,
 					     "failed to request wakeup IRQ\n");
