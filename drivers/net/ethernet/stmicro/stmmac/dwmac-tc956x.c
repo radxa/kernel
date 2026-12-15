@@ -908,6 +908,14 @@ static int tc956x_plat_dat_init(struct tc956x_data *td)
 	if (speed == SPEED_10000)
 		plat->flags |= STMMAC_FLAG_TSO_DEFAULT_OFF;
 
+	/*
+	 * The PMT source of MSIGEN is not mapped, and as an MSI it could
+	 * only reach the host over the PCIe link, which is down while the
+	 * system sleeps or is off. MAC Wake-on-LAN cannot wake the system,
+	 * so leave Wake-on-LAN to the PHY.
+	 */
+	plat->flags |= STMMAC_FLAG_USE_PHY_WOL;
+
 	td->plat = plat;
 
 	return 0;
