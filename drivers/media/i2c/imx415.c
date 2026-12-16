@@ -229,6 +229,7 @@ struct imx415 {
 	struct v4l2_ctrl	*link_freq;
 	struct mutex		mutex;
 	bool			streaming;
+	bool			standby_pending;
 	bool			power_on;
 	u32			is_thunderboot;
 	bool			is_thunderboot_ng;
@@ -2600,9 +2601,29 @@ static long imx415_compat_ioctl32(struct v4l2_subdev *sd,
 #endif
 
 
+static int imx415_enter_standby(struct imx415 *imx415)
+{
+	int ret;
+
+	ret = imx415_write_reg(imx415->client, IMX415_REG_CTRL_MODE,
+			       IMX415_REG_VALUE_08BIT, IMX415_MODE_SW_STANDBY);
+	imx415->standby_pending = ret != 0;
+	if (ret)
+		dev_err_ratelimited(&imx415->client->dev,
+				    "standby write failed: %d\n", ret);
+	return ret;
+}
+
 static int __imx415_start_stream(struct imx415 *imx415)
 {
 	int ret;
+
+	/* A previous unacknowledged write leaves the hardware state unknown. */
+	if (imx415->standby_pending) {
+		ret = imx415_enter_standby(imx415);
+		if (ret)
+			return ret;
+	}
 
 	if (!imx415->is_thunderboot) {
 		ret = imx415_write_array(imx415->client, imx415->cur_mode->global_reg_list);
@@ -2630,15 +2651,6 @@ static int __imx415_start_stream(struct imx415 *imx415)
 				IMX415_REG_VALUE_08BIT, 0);
 }
 
-static int __imx415_stop_stream(struct imx415 *imx415)
-{
-	imx415->has_init_exp = false;
-	if (imx415->is_thunderboot)
-		imx415->is_first_streamoff = true;
-	return imx415_write_reg(imx415->client, IMX415_REG_CTRL_MODE,
-				IMX415_REG_VALUE_08BIT, 1);
-}
-
 static int imx415_s_stream(struct v4l2_subdev *sd, int on)
 {
 	struct imx415 *imx415 = to_imx415(sd);
@@ -2651,28 +2663,35 @@ static int imx415_s_stream(struct v4l2_subdev *sd, int on)
 
 	mutex_lock(&imx415->mutex);
 	on = !!on;
-	if (on == imx415->streaming)
+	if (on == imx415->streaming && !imx415->standby_pending)
 		goto unlock_and_return;
 
-	if (on) {
-		if (imx415->is_thunderboot && rkisp_tb_get_state() == RKISP_TB_NG) {
+	/* A stop retry needs its own PM reference after the stream was closed. */
+	if (!imx415->streaming) {
+		if (on && imx415->is_thunderboot && rkisp_tb_get_state() == RKISP_TB_NG) {
 			imx415->is_thunderboot = false;
 			__imx415_power_on(imx415);
 		}
-		ret = pm_runtime_get_sync(&client->dev);
-		if (ret < 0) {
-			pm_runtime_put_noidle(&client->dev);
+		ret = pm_runtime_resume_and_get(&client->dev);
+		if (ret < 0)
 			goto unlock_and_return;
-		}
+	}
 
+	if (on) {
 		ret = __imx415_start_stream(imx415);
 		if (ret) {
 			v4l2_err(sd, "start stream failed while write regs\n");
+			imx415->standby_pending = true;
 			pm_runtime_put(&client->dev);
 			goto unlock_and_return;
 		}
 	} else {
-		__imx415_stop_stream(imx415);
+		if (imx415->streaming) {
+			imx415->has_init_exp = false;
+			if (imx415->is_thunderboot)
+				imx415->is_first_streamoff = true;
+		}
+		ret = imx415_enter_standby(imx415);
 		pm_runtime_put(&client->dev);
 	}
 
