@@ -269,6 +269,15 @@ static const struct rk_timing_priv rk3562_timing = {
 	.ddr50_strbin_delay_num = 10,
 };
 
+static const struct rk_timing_priv rk3572_timing = {
+	.flags = RK_DLL_CMD_OUT | RK_TAP_VALUE_SEL,
+	.hs200_tx_tap = 16,
+	.hs400_tx_tap = 7,
+	.hs400_cmd_tap = 7,
+	.hs400_strbin_tap = 5,
+	.ddr50_strbin_delay_num = 10,
+};
+
 static const struct rk_timing_priv rk3576_timing = {
 	.flags = RK_DLL_CMD_OUT | RK_TAP_VALUE_SEL,
 	.hs200_tx_tap = 16,
@@ -977,7 +986,10 @@ static void dwcmshc_rk3576_postinit(struct sdhci_host *host, struct dwcmshc_priv
 {
 	struct rk35xx_priv *rk_priv = dwc_priv->priv;
 
-	rk_priv->timing = &rk3576_timing;
+	if (of_device_is_compatible(mmc_dev(host->mmc)->of_node, "rockchip,rk3572-dwcmshc"))
+		rk_priv->timing = &rk3572_timing;
+	else
+		rk_priv->timing = &rk3576_timing;
 	dwcmshc_rk35xx_postinit(host, dwc_priv);
 }
 
