@@ -7,6 +7,7 @@
 
 /dts-v1/;
 
+#include <dt-bindings/leds/common.h>
 #include "rk3576-radxa-cm4.dtsi"
 
 / {
@@ -183,13 +184,17 @@
 };
 
 &leds {
-	activity-led-green {
+	led-1 {
 		gpios = <&gpio2 RK_PD0 GPIO_ACTIVE_HIGH>;
+		color = <LED_COLOR_ID_GREEN>;
+		function = LED_FUNCTION_HEARTBEAT;
 		linux,default-trigger = "heartbeat";
 	};
 
-	pwr-led-red {
+	led-2 {
 		gpios = <&gpio2 RK_PC4 GPIO_ACTIVE_HIGH>;
+		color = <LED_COLOR_ID_RED>;
+		function = LED_FUNCTION_POWER;
 		linux,default-trigger = "default-on";
 	};
 };
