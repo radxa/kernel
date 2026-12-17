@@ -10,6 +10,7 @@
 #include <linux/device.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
@@ -499,6 +500,8 @@ static int tc9563_pwrctrl_power_on(struct pci_pwrctrl *pwrctrl)
 					    struct tc9563_pwrctrl, pwrctrl);
 	struct device *dev = tc9563->pwrctrl.dev;
 	struct tc9563_pwrctrl_cfg *cfg;
+	ktime_t power_on_time;
+	s64 elapsed_ms;
 	int ret, i;
 
 	if (tc9563->powered_on)
@@ -509,6 +512,7 @@ static int tc9563_pwrctrl_power_on(struct pci_pwrctrl *pwrctrl)
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "cannot enable regulators\n");
 
+	power_on_time = ktime_get();
 	tc9563->powered_on = true;
 	gpiod_set_value_cansleep(tc9563->reset_gpio, 0);
 
@@ -583,6 +587,15 @@ static int tc9563_pwrctrl_power_on(struct pci_pwrctrl *pwrctrl)
 		dev_err(dev, "Setting Ethernet L1 entry delay failed\n");
 		goto power_off;
 	}
+
+	/*
+	 * PERST# of the downstream ports must stay asserted for T_PVPERL
+	 * after their power is stable. The pwrctrl core powers on the
+	 * downstream slots before the switch, so count from here.
+	 */
+	elapsed_ms = ktime_ms_delta(ktime_get(), power_on_time);
+	if (elapsed_ms < PCIE_T_PVPERL_MS)
+		msleep(PCIE_T_PVPERL_MS - elapsed_ms);
 
 	ret = tc9563_pwrctrl_assert_deassert_reset(tc9563, true);
 	if (!ret)
