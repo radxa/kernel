@@ -269,6 +269,15 @@ static const struct rk_timing_priv rk3562_timing = {
 	.ddr50_strbin_delay_num = 10,
 };
 
+static const struct rk_timing_priv rk3572_timing = {
+	.flags = RK_DLL_CMD_OUT | RK_TAP_VALUE_SEL,
+	.hs200_tx_tap = 16,
+	.hs400_tx_tap = 7,
+	.hs400_cmd_tap = 7,
+	.hs400_strbin_tap = 5,
+	.ddr50_strbin_delay_num = 10,
+};
+
 static const struct rk_timing_priv rk3576_timing = {
 	.flags = RK_DLL_CMD_OUT | RK_TAP_VALUE_SEL,
 	.hs200_tx_tap = 16,
@@ -981,6 +990,14 @@ static void dwcmshc_rk3576_postinit(struct sdhci_host *host, struct dwcmshc_priv
 	dwcmshc_rk35xx_postinit(host, dwc_priv);
 }
 
+static void dwcmshc_rk3572_postinit(struct sdhci_host *host, struct dwcmshc_priv *dwc_priv)
+{
+	struct rk35xx_priv *rk_priv = dwc_priv->priv;
+
+	rk_priv->timing = &rk3572_timing;
+	dwcmshc_rk35xx_postinit(host, dwc_priv);
+}
+
 static void dwcmshc_rk3568_postinit(struct sdhci_host *host, struct dwcmshc_priv *dwc_priv)
 {
 	struct rk35xx_priv *rk_priv = dwc_priv->priv;
@@ -1440,6 +1457,18 @@ static const struct dwcmshc_pltfm_data sdhci_dwcmshc_rk3576_pdata = {
 	.postinit = dwcmshc_rk3576_postinit,
 };
 
+static const struct dwcmshc_pltfm_data sdhci_dwcmshc_rk3572_pdata = {
+	.pdata = {
+		.ops = &sdhci_dwcmshc_rk35xx_ops,
+		.quirks = SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN |
+			  SDHCI_QUIRK_BROKEN_TIMEOUT_VAL,
+		.quirks2 = SDHCI_QUIRK2_PRESET_VALUE_BROKEN |
+			   SDHCI_QUIRK2_CLOCK_DIV_ZERO_BROKEN,
+	},
+	.init = dwcmshc_rk35xx_init,
+	.postinit = dwcmshc_rk3572_postinit,
+};
+
 static const struct dwcmshc_pltfm_data sdhci_dwcmshc_rk3568_pdata = {
 	.pdata = {
 		.ops = &sdhci_dwcmshc_rk35xx_ops,
@@ -1588,6 +1617,10 @@ static const struct of_device_id sdhci_dwcmshc_dt_ids[] = {
 	{
 		.compatible = "rockchip,rk3576-dwcmshc",
 		.data = &sdhci_dwcmshc_rk3576_pdata,
+	},
+	{
+		.compatible = "rockchip,rk3572-dwcmshc",
+		.data = &sdhci_dwcmshc_rk3572_pdata,
 	},
 	{
 		.compatible = "rockchip,rk3568-dwcmshc",
