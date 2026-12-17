@@ -299,14 +299,27 @@
 &rockchip_suspend {
 	status = "okay";
 	rockchip,sleep-debug-en = <1>;
+	rockchip,sleep-mode-config = <RKPM_SLP_ARMOFF_DDRPD>;
+	rockchip,wakeup-config = <(RKPM_CPU0_WKUP_EN | RKPM_GPIO_WKUP_EN |
+				   RKPM_USB_WKUP_EN)>;
+	rockchip,sleep-pin-config = <RKPM_SLEEP_PIN0_EN 0>;
 
 	rockchip,sleep-io-ret-config = <
 		(0
 		| RKPM_VCCIO3_RET_EN
+		| RKPM_VCCIO4_RET_EN
 		)
 	>;
 
 	rockchip,regulator-on-before-mem = <&vdd_npu_s0>;
+};
+
+&vdda_0v75_s0 {
+	regulator-state-mem {
+		/delete-property/ regulator-off-in-suspend;
+		regulator-on-in-suspend;
+		regulator-suspend-microvolt = <750000>;
+	};
 };
 
 &vdd_logic_s0 {
@@ -541,7 +554,7 @@
 };
 
 &sdmmc {
-	max-frequency = <200000000>;
+	max-frequency = <150000000>;
 	no-sdio;
 	no-mmc;
 	bus-width = <4>;
@@ -612,6 +625,7 @@
 		compatible = "atmel,24c16";
 		reg = <0x50>;
 		pagesize = <16>;
+		read-only;
 	};
 };
 

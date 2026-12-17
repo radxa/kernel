@@ -3,6 +3,7 @@
 /* Copyright 2019 Linaro, Ltd, Rob Herring <robh@kernel.org> */
 
 #include <linux/clk.h>
+#include <linux/iopoll.h>
 #include <linux/reset.h>
 #include <linux/platform_device.h>
 #include <linux/pm_domain.h>
@@ -478,7 +479,19 @@ err_clk:
 static int panfrost_device_suspend(struct device *dev)
 {
 	struct panfrost_device *pfdev = dev_get_drvdata(dev);
+	int idle;
 	int ret;
+
+	/*
+	 * Userspace is frozen before device suspend, but jobs submitted by a
+	 * compositor immediately before the freeze can still be in the hardware
+	 * queues.  Give those jobs a bounded amount of time to retire instead of
+	 * aborting the whole system suspend with -EBUSY.
+	 */
+	ret = read_poll_timeout(panfrost_job_is_idle, idle, idle,
+				1000, 500000, false, pfdev);
+	if (ret)
+		return -EBUSY;
 
 	ret = pm_runtime_force_suspend(dev);
 	if (ret)
