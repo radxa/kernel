@@ -190,9 +190,18 @@ static const struct pwrseq_target_data pwrseq_pcie_m2_e_sdio_target_data = {
 	.post_enable = pwrseq_pcie_m2_e_pwup_delay,
 };
 
+static int pwrseq_pcie_m2_m_pwup_delay(struct pwrseq_device *pwrseq)
+{
+	/* Allow time for the SSD to initialize before PCIe enumeration. */
+	msleep(500);
+
+	return 0;
+}
+
 static const struct pwrseq_target_data pwrseq_pcie_m2_m_pcie_target_data = {
 	.name = "pcie",
 	.unit = &pwrseq_pcie_m2_m_pcie_unit_data,
+	.post_enable = pwrseq_pcie_m2_m_pwup_delay,
 };
 
 static const struct pwrseq_target_data *pwrseq_pcie_m2_e_targets[] = {
