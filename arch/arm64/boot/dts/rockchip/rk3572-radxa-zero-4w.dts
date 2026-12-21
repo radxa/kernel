@@ -18,6 +18,12 @@
 	model = "Radxa ZERO 4W";
 	compatible = "radxa,zero-4w", "rockchip,rk3572";
 
+	aliases {
+		/* Use serial1 for the onboard AIC8800 Bluetooth controller. */
+		serial1 = &uart4;
+		serial4 = &uart1;
+	};
+
 	sdio_pwrseq: sdio-pwrseq {
 		compatible = "mmc-pwrseq-simple";
 		pinctrl-names = "default";
