@@ -7,6 +7,7 @@
 #include <linux/wait.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/notifier.h>
 #include <linux/sched.h>
 #include <linux/of.h>
 #include <linux/delay.h>
@@ -52,6 +53,8 @@
 
 struct q6apm {
 	struct device *dev;
+	struct notifier_block ssr_nb;
+	void *ssr_cookie;
 	gpr_port_t *port;
 	gpr_device_t *gdev;
 	/* For Graph OPEN/START/STOP/CLOSE operations */

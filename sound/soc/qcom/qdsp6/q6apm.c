@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
+#include <linux/remoteproc/qcom_rproc.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/soc/qcom/apr.h>
@@ -915,6 +916,22 @@ static const struct snd_soc_component_driver q6apm_audio_component = {
 	.remove_order   = SND_SOC_COMP_ORDER_LAST,
 };
 
+/*
+ * Removing the DAIs unbinds the sound card. Do this before SoundWire
+ * stops its controllers so the codec can still mask its interrupts.
+ * On a crash the DSP and its clocks may already be inaccessible.
+ */
+static int q6apm_ssr_notify(struct notifier_block *nb, unsigned long action, void *data)
+{
+	struct q6apm *apm = container_of(nb, struct q6apm, ssr_nb);
+	const struct qcom_ssr_notify_data *ssr = data;
+
+	if (action == QCOM_SSR_BEFORE_SHUTDOWN && !ssr->crashed)
+		of_platform_depopulate(apm->dev);
+
+	return NOTIFY_OK;
+}
+
 static int apm_probe(gpr_device_t *gdev)
 {
 	struct device *dev = &gdev->dev;
@@ -949,20 +966,41 @@ static int apm_probe(gpr_device_t *gdev)
 		dev_warn(dev, "SPF not ready\n");
 
 	ret = snd_soc_register_component(dev, &q6apm_audio_component, NULL, 0);
-	if (ret < 0) {
-		dev_err(dev, "failed to register q6apm: %d\n", ret);
-		return ret;
-	}
+	if (ret < 0)
+		goto clear_apm;
 
 	ret = of_platform_populate(dev->of_node, NULL, NULL, dev);
 	if (ret)
-		snd_soc_unregister_component(dev);
+		goto unregister_component;
 
+	if (IS_REACHABLE(CONFIG_QCOM_RPROC_COMMON) && gdev->domain_id == GPR_DOMAIN_ID_ADSP) {
+		apm->ssr_nb.notifier_call = q6apm_ssr_notify;
+		/* Run before the LPASS SoundWire notifiers. */
+		apm->ssr_nb.priority = 1;
+		apm->ssr_cookie = qcom_register_ssr_notifier("lpass", &apm->ssr_nb);
+		if (IS_ERR(apm->ssr_cookie)) {
+			ret = PTR_ERR(apm->ssr_cookie);
+			goto unregister_component;
+		}
+	}
+
+	return 0;
+
+unregister_component:
+	of_platform_depopulate(dev);
+	snd_soc_unregister_component(dev);
+clear_apm:
+	g_apm = NULL;
 	return ret;
 }
 
 static void apm_remove(gpr_device_t *gdev)
 {
+	struct q6apm *apm = dev_get_drvdata(&gdev->dev);
+
+	if (IS_REACHABLE(CONFIG_QCOM_RPROC_COMMON) && apm->ssr_cookie)
+		qcom_unregister_ssr_notifier(apm->ssr_cookie, &apm->ssr_nb);
+
 	g_apm = NULL;
 	of_platform_depopulate(&gdev->dev);
 	snd_soc_unregister_component(&gdev->dev);
