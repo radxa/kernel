@@ -12,6 +12,13 @@
 	status = "disabled";
 };
 
+/* Linux owns the firmware stream when QHEE is absent. */
+&iris {
+	video-firmware {
+		iommus = <&apps_smmu 0x2a02 0x400>;
+	};
+};
+
 /*
  * When running under QHEE, this IOMMU is controlled by the firmware,
  * however when we take ownership of it in EL2, we need to configure
