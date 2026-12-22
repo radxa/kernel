@@ -1570,6 +1570,12 @@ static int swrm_reg_show(struct seq_file *s_file, void *data)
 DEFINE_SHOW_ATTRIBUTE(swrm_reg);
 #endif
 
+static int qcom_swrm_suspend_idle_slave(struct device *dev, void *data)
+{
+	pm_runtime_suspend(dev);
+	return 0;
+}
+
 /*
  * The audio DSP owns the LPASS clocks, so the controller can't be accessed
  * from when the DSP starts going down until the clock votes are restored
@@ -1583,11 +1589,23 @@ static int qcom_swrm_ssr_notify(struct notifier_block *nb,
 {
 	struct qcom_swrm_ctrl *ctrl = container_of(nb, struct qcom_swrm_ctrl,
 						   ssr_nb);
+	const struct qcom_ssr_notify_data *ssr = data;
 
 	switch (action) {
 	case QCOM_SSR_BEFORE_SHUTDOWN:
 		if (ctrl->dsp_down_pm_ref)
 			break;
+
+		/*
+		 * Masking codec interrupts on card removal can wake a slave.
+		 * Its autosuspend delay may exceed the entire DSP restart,
+		 * keeping the master active and skipping bus reinitialization.
+		 * Suspend idle devices while the clocks are still available.
+		 */
+		if (!ssr->crashed) {
+			device_for_each_child(ctrl->bus.dev, NULL, qcom_swrm_suspend_idle_slave);
+			pm_runtime_suspend(ctrl->bus.dev);
+		}
 
 		/* No transfer in flight from here on */
 		mutex_lock(&ctrl->bus.msg_lock);
