@@ -1254,6 +1254,8 @@ static struct rpmsg_driver radxa_svc_rpmsg_driver = {
 	.id_table = radxa_svc_rpmsg_id_match,
 	.drv = {
 		.name = "radxa_svc_glink",
+		/* The version query may need the GLINK RX worker. */
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.pm = pm_sleep_ptr(&radxa_svc_pm_ops),
 	},
 };
