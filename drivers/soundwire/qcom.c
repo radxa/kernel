@@ -601,23 +601,38 @@ static int qcom_swrm_cmd_fifo_rd_cmd(struct qcom_swrm_ctrl *ctrl,
 	return SDW_CMD_IGNORED;
 }
 
-static int qcom_swrm_get_alert_slave_dev_num(struct qcom_swrm_ctrl *ctrl)
+static void qcom_swrm_handle_slave_alert(struct qcom_swrm_ctrl *ctrl)
 {
-	u32 val, status;
+	u32 val, shift;
 	int dev_num;
 
-	ctrl->reg_read(ctrl, SWRM_MCP_SLV_STATUS, &val);
+	if (ctrl->reg_read(ctrl, SWRM_MCP_SLV_STATUS, &val) != SDW_CMD_OK)
+		return;
 
 	for (dev_num = 1; dev_num <= SDW_MAX_DEVICES; dev_num++) {
-		status = (val >> (dev_num * SWRM_MCP_SLV_STATUS_SZ));
+		shift = dev_num * SWRM_MCP_SLV_STATUS_SZ;
+		if (((val >> shift) & SWRM_MCP_SLV_STATUS_MASK) != SDW_SLAVE_ALERT)
+			continue;
 
-		if ((status & SWRM_MCP_SLV_STATUS_MASK) == SDW_SLAVE_ALERT) {
-			ctrl->status[dev_num] = status & SWRM_MCP_SLV_STATUS_MASK;
-			return dev_num;
+		ctrl->status[dev_num] = SDW_SLAVE_ALERT;
+		sdw_handle_slave_status(&ctrl->bus, ctrl->status);
+
+		/*
+		 * Clearing the peripheral interrupt can return it to ATTACHED
+		 * without a separate enumeration interrupt. Report that change
+		 * without consuming status changes for any other peripheral.
+		 */
+		if (ctrl->reg_read(ctrl, SWRM_MCP_SLV_STATUS, &val) != SDW_CMD_OK)
+			return;
+
+		if (((val >> shift) & SWRM_MCP_SLV_STATUS_MASK) == SDW_SLAVE_ATTACHED) {
+			ctrl->status[dev_num] = SDW_SLAVE_ATTACHED;
+			sdw_handle_slave_status(&ctrl->bus, ctrl->status);
 		}
+		return;
 	}
 
-	return -EINVAL;
+	dev_err_ratelimited(ctrl->dev, "Spurious interrupt without a slave alert\n");
 }
 
 static void qcom_swrm_get_device_status(struct qcom_swrm_ctrl *ctrl)
@@ -740,7 +755,6 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
 	struct qcom_swrm_ctrl *ctrl = dev_id;
 	u32 value, intr_sts, intr_sts_masked, slave_status;
 	u32 i;
-	int devnum;
 	int ret = IRQ_HANDLED;
 	clk_prepare_enable(ctrl->hclk);
 
@@ -756,14 +770,7 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
 
 			switch (value) {
 			case SWRM_INTERRUPT_STATUS_SLAVE_PEND_IRQ:
-				devnum = qcom_swrm_get_alert_slave_dev_num(ctrl);
-				if (devnum < 0) {
-					dev_err_ratelimited(ctrl->dev,
-					    "no slave alert found.spurious interrupt\n");
-				} else {
-					sdw_handle_slave_status(&ctrl->bus, ctrl->status);
-				}
-
+				qcom_swrm_handle_slave_alert(ctrl);
 				break;
 			case SWRM_INTERRUPT_STATUS_NEW_SLAVE_ATTACHED:
 			case SWRM_INTERRUPT_STATUS_CHANGE_ENUM_SLAVE_STATUS:
