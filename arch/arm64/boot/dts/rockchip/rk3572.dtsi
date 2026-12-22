@@ -1411,6 +1411,47 @@
 		status = "disabled";
 	};
 
+	/*
+	 * Panthor uses generic OPPs without Rockchip PVTM. Use the highest
+	 * voltage for each frequency and respect the cold-start floor.
+	 */
+	panthor_opp_table: opp-table-gpu {
+		compatible = "operating-points-v2";
+
+		opp-300000000 {
+			opp-hz = /bits/ 64 <300000000>;
+			opp-microvolt = <750000 750000 850000>;
+		};
+		opp-400000000 {
+			opp-hz = /bits/ 64 <400000000>;
+			opp-microvolt = <750000 750000 850000>;
+		};
+		opp-500000000 {
+			opp-hz = /bits/ 64 <500000000>;
+			opp-microvolt = <750000 750000 850000>;
+		};
+		opp-600000000 {
+			opp-hz = /bits/ 64 <600000000>;
+			opp-microvolt = <750000 750000 850000>;
+		};
+		opp-700000000 {
+			opp-hz = /bits/ 64 <700000000>;
+			opp-microvolt = <750000 750000 850000>;
+		};
+		opp-800000000 {
+			opp-hz = /bits/ 64 <800000000>;
+			opp-microvolt = <787500 787500 850000>;
+		};
+		opp-900000000 {
+			opp-hz = /bits/ 64 <900000000>;
+			opp-microvolt = <812500 812500 850000>;
+		};
+		opp-1000000000 {
+			opp-hz = /bits/ 64 <1000000000>;
+			opp-microvolt = <850000 850000 850000>;
+		};
+	};
+
 	pinctrl: pinctrl {
 		compatible = "rockchip,rk3572-pinctrl";
 		rockchip,grf = <&ioc_grf>;
@@ -1938,7 +1979,9 @@
 				};
 				map3 {
 					trip = <&target>;
-					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+					cooling-device =
+						<&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+						<&gpu_mali THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 					contribution = <1024>;
 				};
 			};
@@ -2427,10 +2470,11 @@
 					pm_qos = <&qos_rknn>;
 				};
 				/* These power domains are grouped by VD_GPU */
-				power-domain@RK3572_PD_GPU {
+				pd_gpu: power-domain@RK3572_PD_GPU {
 					reg = <RK3572_PD_GPU>;
 					pm_qos = <&qos_gpu>;
 					pm_shaping = <&shaping_gpu>;
+					#power-domain-cells = <0>;
 				};
 				/* These power domains are grouped by VD_LOGIC */
 				power-domain@RK3572_PD_NVM1 {
@@ -5771,6 +5815,26 @@
 		};
 
 		gpu: gpu@2d000000 {
+			compatible = "rockchip,rk3572-mali", "arm,mali-valhall-csf";
+			reg = <0x0 0x2d000000 0x0 0x200000>;
+			interrupts = <GIC_SPI 333 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 332 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 334 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "job", "mmu", "gpu";
+			clocks = <&cru CLK_GPU>, <&cru CLK_GPU_COREGROUP>,
+				 <&cru CLK_GPU_STACKS>;
+			clock-names = "core", "coregroup", "stacks";
+			assigned-clocks = <&scmi_clk CLK_GPU>;
+			assigned-clock-rates = <200000000>;
+			power-domains = <&power RK3572_PD_GPU>;
+			operating-points-v2 = <&panthor_opp_table>;
+			#cooling-cells = <2>;
+			dynamic-power-coefficient = <715>;
+			status = "disabled";
+		};
+
+		/* Alternative binding for the vendor driver; enable only one GPU node. */
+		gpu_mali: gpu-mali@2d000000 {
 			compatible = "arm,mali-valhall";
 			reg = <0x0 0x2d000000 0x0 0x200000>;
 			interrupts = <GIC_SPI 334 IRQ_TYPE_LEVEL_HIGH>,

@@ -370,6 +370,10 @@
 	rockchip,early-regulator-enable;
 };
 
+&pd_gpu {
+	domain-supply = <&vdd_npu_gpu_s0>;
+};
+
 &pinctrl {
 	rk806_slp_pinctrl {
 		pmic_ctrl2: pmic-ctrl2 {
