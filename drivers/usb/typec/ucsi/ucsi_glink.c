@@ -4,6 +4,7 @@
  * Copyright (c) 2023, Linaro Ltd
  */
 #include <linux/auxiliary_bus.h>
+#include <linux/cleanup.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of_device.h>
@@ -185,13 +186,15 @@ static int pmic_glink_ucsi_locked_write(struct pmic_glink_ucsi *ucsi, unsigned i
 static int pmic_glink_ucsi_async_control(struct ucsi *__ucsi, u64 command)
 {
 	struct pmic_glink_ucsi *ucsi = ucsi_get_drvdata(__ucsi);
-	int ret;
 
-	mutex_lock(&ucsi->lock);
-	ret = pmic_glink_ucsi_locked_write(ucsi, UCSI_CONTROL, &command, sizeof(command));
-	mutex_unlock(&ucsi->lock);
+	guard(mutex)(&ucsi->lock);
+	/* Unregister can try to disable notifications after service loss. */
+	scoped_guard(spinlock_irqsave, &ucsi->state_lock) {
+		if (!ucsi->pd_running)
+			return -ENOTCONN;
+	}
 
-	return ret;
+	return pmic_glink_ucsi_locked_write(ucsi, UCSI_CONTROL, &command, sizeof(command));
 }
 
 static void pmic_glink_ucsi_update_connector(struct ucsi_connector *con)
