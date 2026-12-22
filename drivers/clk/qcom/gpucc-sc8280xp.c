@@ -66,6 +66,8 @@ static struct clk_alpha_pll gpu_cc_pll0 = {
 			.parent_data = &parent_data_tcxo,
 			.num_parents = 1,
 			.ops = &clk_alpha_pll_lucid_5lpe_ops,
+			/* The GMU can enable PLL0 for GX independently of CCF. */
+			.flags = CLK_IGNORE_UNUSED,
 		},
 	},
 };
