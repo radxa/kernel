@@ -1065,7 +1065,8 @@
 
 &usb_0 {
 	status = "okay";
-	dr_mode = "host";
+	dr_mode = "otg";
+	usb-role-switch;
 };
 
 &usb_0_dwc3_hs {
@@ -1092,7 +1093,8 @@
 
 &usb_1 {
 	status = "okay";
-	dr_mode = "host";
+	dr_mode = "otg";
+	usb-role-switch;
 };
 
 &usb_1_dwc3_hs {
