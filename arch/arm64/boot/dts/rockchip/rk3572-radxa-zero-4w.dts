@@ -1,18 +1,11 @@
 // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 /*
  * Copyright (c) 2026 Radxa Computer (Shenzhen) Co., Ltd.
- *
  */
 
 /dts-v1/;
 
-#include <dt-bindings/display/rockchip_vop.h>
-#include <dt-bindings/gpio/gpio.h>
-#include <dt-bindings/pinctrl/rockchip.h>
-#include <dt-bindings/usb/pd.h>
-#include "rk3572.dtsi"
-#include "rk3572-rk806.dtsi"
-#include "rk3572-linux.dtsi"
+#include "rk3572-radxa-zero-4.dtsi"
 
 / {
 	model = "Radxa ZERO 4W";
@@ -32,274 +25,6 @@
 		post-power-on-delay-ms = <100>;
 		power-off-delay-us = <100000>;
 	};
-
-	fan: pwm-fan {
-		compatible = "pwm-fan";
-		pwms = <&pwm2_8ch_3 0 40000 0>;
-		fan-supply = <&vcc5v0_sys_s5>;
-		cooling-levels = <0 80 170 255>;
-		#cooling-cells = <2>;
-	};
-
-	hdmi_sound: hdmi-sound {
-		compatible = "rockchip,hdmi";
-		rockchip,mclk-fs = <128>;
-		rockchip,card-name = "rockchip-hdmi";
-		rockchip,cpu = <&sai4>;
-		rockchip,codec = <&hdmi>;
-		rockchip,jack-det;
-	};
-
-	leds {
-		compatible = "gpio-leds";
-		pinctrl-names = "default";
-		pinctrl-0 = <&led_pin>;
-
-		user-led {
-			gpios = <&gpio0 RK_PC7 GPIO_ACTIVE_HIGH>;
-			linux,default-trigger = "heartbeat";
-		};
-	};
-
-	usb3_switch: usb3-switch {
-		compatible = "gpio-sbu-mux";
-		select-gpios = <&gpio1 RK_PD4 GPIO_ACTIVE_HIGH>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&usb3_select>;
-		orientation-switch;
-	};
-
-	vcc5v0_sys_s5: vcc5v0-sys {
-		compatible = "regulator-fixed";
-		regulator-name = "vcc5v0_sys_s5";
-		regulator-min-microvolt = <5000000>;
-		regulator-max-microvolt = <5000000>;
-	};
-
-	vcc_ldo_s3: vcc-ldo-s3 {
-		compatible = "regulator-fixed";
-		regulator-name = "vcc_ldo_s3";
-		regulator-min-microvolt = <2100000>;
-		regulator-max-microvolt = <2100000>;
-		vin-supply = <&vcc5v0_sys_s5>;
-	};
-
-	vcc_3v3_s0: vcc-3v3-s0 {
-		compatible = "regulator-fixed";
-		regulator-name = "vcc_3v3_s0";
-		regulator-min-microvolt = <3300000>;
-		regulator-max-microvolt = <3300000>;
-		vin-supply = <&vcc_3v3_s3>;
-	};
-
-	vbus5v0_typec: vbus5v0-typec {
-		compatible = "regulator-fixed";
-		regulator-name = "vbus5v0_typec";
-		regulator-min-microvolt = <5000000>;
-		regulator-max-microvolt = <5000000>;
-		vin-supply = <&vcc5v0_sys_s5>;
-		enable-active-high;
-		gpio = <&gpio0 RK_PC2 GPIO_ACTIVE_HIGH>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&typec_pwren>;
-	};
-
-	vcc3v3_pcie1: vcc3v3-pcie1 {
-		compatible = "regulator-fixed";
-		regulator-name = "vcc3v3_pcie1";
-		regulator-min-microvolt = <3300000>;
-		regulator-max-microvolt = <3300000>;
-		vin-supply = <&vcc5v0_sys_s5>;
-		enable-active-high;
-		gpio = <&gpio0 RK_PD3 GPIO_ACTIVE_HIGH>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&pcie_pwren>;
-	};
-};
-
-/delete-node/ &chosen;
-
-&cpu_l0 {
-	cpu-supply = <&vdd_cpu_lit_s0>;
-};
-
-&cpu_l4 {
-	cpu-supply = <&vdd_cpu_lit_s0>;
-};
-
-&cpu_b0 {
-	cpu-supply = <&vdd_cpu_big_s0>;
-};
-
-&crypto {
-	status = "okay";
-};
-
-&gpu {
-	mali-supply = <&vdd_gpu_s0>;
-	status = "okay";
-};
-
-&rknpu {
-	rknpu-supply = <&vdd_npu_s0>;
-	status = "okay";
-};
-
-&rknpu_mmu {
-	status = "okay";
-};
-
-&display_subsystem {
-	status = "okay";
-};
-
-&hdmi {
-	pinctrl-names = "default";
-	pinctrl-0 = <&hdmi_txm0_cec_pins &hdmi_txm0_ddc_pins
-		     &hdmi_txm1_hpdin_pins>;
-	rockchip,sda-falling-delay-ns = <360>;
-	cec-enable;
-	status = "okay";
-};
-
-&hdmi_in_vp0 {
-	status = "okay";
-};
-
-&hdptxphy {
-	status = "okay";
-};
-
-&route_hdmi {
-	connect = <&vp0_out_hdmi>;
-	status = "okay";
-};
-
-&vop {
-	status = "okay";
-};
-
-&vop_mmu {
-	status = "okay";
-};
-
-&sai4 {
-	/delete-property/ pinctrl-names;
-	/delete-property/ pinctrl-0;
-	status = "okay";
-};
-
-&i2c1 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&i2c1m1_xfer_pins>;
-	status = "okay";
-
-	usbc1: husb311@4e {
-		compatible = "hynetek,husb311";
-		reg = <0x4e>;
-		interrupt-parent = <&gpio0>;
-		interrupts = <RK_PA5 IRQ_TYPE_LEVEL_LOW>;
-		pinctrl-names = "default";
-		pinctrl-0 = <&typec_int>;
-		vbus-supply = <&vbus5v0_typec>;
-
-		connector {
-			compatible = "usb-c-connector";
-			/* Can only supply power externally. */
-			self-powered;
-			data-role = "dual";
-			power-role = "dual";
-			try-power-role = "sink";
-			op-sink-microwatt = <0>;
-			orientation-switch = <&usb3_switch &u2phy1>;
-			usb-role-switch = <&usb_drd1_dwc3>;
-			sink-pdos = <PDO_FIXED(5000, 0, PDO_FIXED_DATA_SWAP |
-					      PDO_FIXED_USB_COMM | PDO_FIXED_DUAL_ROLE |
-					      PDO_FIXED_EXTPOWER)>;
-			source-pdos = <PDO_FIXED(5000, 1500, PDO_FIXED_DATA_SWAP |
-						PDO_FIXED_USB_COMM | PDO_FIXED_DUAL_ROLE |
-						PDO_FIXED_EXTPOWER)>;
-		};
-	};
-};
-
-&mpp_srv {
-	status = "okay";
-};
-
-&iep {
-	status = "okay";
-};
-
-&iep_mmu {
-	status = "okay";
-};
-
-&jpegd {
-	status = "okay";
-};
-
-&jpege {
-	status = "okay";
-};
-
-&jpeg_mmu {
-	status = "okay";
-};
-
-&rga2_core0 {
-	status = "okay";
-};
-
-&rga2_core0_mmu {
-	status = "okay";
-};
-
-&rkvdec {
-	status = "okay";
-};
-
-&rkvdec_mmu {
-	status = "okay";
-};
-
-&rkvenc {
-	status = "okay";
-};
-
-&rkvenc_mmu {
-	status = "okay";
-};
-
-&vdpp {
-	status = "okay";
-};
-
-&combphy1_psu {
-	status = "okay";
-};
-
-&combphy2_ps {
-	status = "okay";
-};
-
-&pcie1 {
-	reset-gpios = <&gpio4 RK_PB7 GPIO_ACTIVE_HIGH>;
-	vpcie3v3-supply = <&vcc3v3_pcie1>;
-	pinctrl-names = "default";
-	pinctrl-0 = <&pcie1m3_pins &pcie_reset>;
-	status = "okay";
-};
-
-&pwm2_8ch_3 {
-	pinctrl-names = "active";
-	pinctrl-0 = <&pwm2m3_ch3_pins>;
-	status = "okay";
-};
-
-&saradc {
-	vref-supply = <&vcc_1v8>;
-	status = "okay";
 };
 
 &sdhci {
@@ -313,19 +38,6 @@
 	full-pwr-cycle-in-suspend;
 	vmmc-supply = <&vcc_3v3_s0>;
 	vqmmc-supply = <&vcc_1v8>;
-	status = "okay";
-};
-
-&sdmmc0 {
-	bus-width = <4>;
-	no-sdio;
-	no-mmc;
-	cap-sd-highspeed;
-	disable-wp;
-	sd-uhs-sdr104;
-	max-frequency = <200000000>;
-	vmmc-supply = <&vcc3v3_sd_s0>;
-	vqmmc-supply = <&vccio_sd_s0>;
 	status = "okay";
 };
 
@@ -354,93 +66,6 @@
 	status = "okay";
 };
 
-&tsadc {
-	status = "okay";
-};
-
-&soc_thermal {
-	polling-delay = <1000>;
-
-	trips {
-		fan_low: fan-low {
-			temperature = <60000>;
-			hysteresis = <5000>;
-			type = "active";
-		};
-
-		fan_medium: fan-medium {
-			temperature = <70000>;
-			hysteresis = <5000>;
-			type = "active";
-		};
-
-		fan_high: fan-high {
-			temperature = <80000>;
-			hysteresis = <5000>;
-			type = "active";
-		};
-	};
-
-	cooling-maps {
-		map-fan-low {
-			trip = <&fan_low>;
-			cooling-device = <&fan 1 1>;
-		};
-
-		map-fan-medium {
-			trip = <&fan_medium>;
-			cooling-device = <&fan 2 2>;
-		};
-
-		map-fan-high {
-			trip = <&fan_high>;
-			cooling-device = <&fan 3 3>;
-		};
-	};
-};
-
-&rockchip_suspend {
-	status = "okay";
-	rockchip,sleep-debug-en = <1>;
-	rockchip,wakeup-config = <(RKPM_GPIO0_WKUP_EN | RKPM_USB_WKUP_EN)>;
-	rockchip,sleep-io-ret-config = <RKPM_VCCIO3_RET_EN>;
-};
-
-&u2phy0 {
-	status = "okay";
-};
-
-&u2phy0_otg {
-	status = "okay";
-};
-
-&usb_drd0_dwc3 {
-	dr_mode = "otg";
-	usb-role-switch;
-	role-switch-default-mode = "peripheral";
-	maximum-speed = "high-speed";
-	phys = <&u2phy0_otg>;
-	phy-names = "usb2-phy";
-	status = "okay";
-};
-
-&u2phy1 {
-	orientation-switch;
-	wakeup-source;
-	status = "okay";
-};
-
-&u2phy1_otg {
-	rockchip,typec-vbus-det;
-	status = "okay";
-};
-
-&usb_drd1_dwc3 {
-	dr_mode = "otg";
-	usb-role-switch;
-	status = "okay";
-};
-
 &gpio0 {
 	/* J23 40-pin header; names follow physical pin numbering. */
 	gpio-line-names =
@@ -452,13 +77,6 @@
 		"", "", "", "", "", "", "", "",
 		/* GPIO0_D0-D7 */
 		"", "", "", "", "PIN_8", "PIN_10", "", "";
-
-	otg-select-hog {
-		gpio-hog;
-		gpios = <RK_PC4 GPIO_ACTIVE_HIGH>;
-		output-low;
-		line-name = "usb2-select-j16";
-	};
 };
 
 &gpio1 {
@@ -504,38 +122,6 @@
 	wifi {
 		wifi_enable: wifi-enable {
 			rockchip,pins = <1 RK_PC6 RK_FUNC_GPIO &pcfg_pull_none>;
-		};
-	};
-
-	leds {
-		led_pin: led-pin {
-			rockchip,pins = <0 RK_PC7 RK_FUNC_GPIO &pcfg_pull_none>;
-		};
-	};
-
-	usb {
-		usb3_select: usb3-select {
-			rockchip,pins = <1 RK_PD4 RK_FUNC_GPIO &pcfg_pull_none>;
-		};
-	};
-
-	typec {
-		typec_pwren: typec-pwren {
-			rockchip,pins = <0 RK_PC2 RK_FUNC_GPIO &pcfg_pull_none>;
-		};
-
-		typec_int: typec-int {
-			rockchip,pins = <0 RK_PA5 RK_FUNC_GPIO &pcfg_pull_up>;
-		};
-	};
-
-	pcie {
-		pcie_pwren: pcie-pwren {
-			rockchip,pins = <0 RK_PD3 RK_FUNC_GPIO &pcfg_pull_none>;
-		};
-
-		pcie_reset: pcie-reset {
-			rockchip,pins = <4 RK_PB7 RK_FUNC_GPIO &pcfg_pull_none>;
 		};
 	};
 };
