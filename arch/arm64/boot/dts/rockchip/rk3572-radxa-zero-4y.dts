@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright (c) 2026 Radxa Computer (Shenzhen) Co., Ltd.
+ */
+
+/dts-v1/;
+
+#include "rk3572-radxa-zero-4.dtsi"
+
+/ {
+	model = "Radxa ZERO 4Y";
+	compatible = "radxa,zero-4y", "rockchip,rk3572";
+
+	aliases {
+		/delete-property/ ethernet1;
+		ethernet0 = &gmac1;
+	};
+};
+
+&gmac1 {
+	phy-mode = "rgmii-rxid";
+	clock_in_out = "output";
+	phy-supply = <&vcc_3v3_s0>;
+
+	snps,reset-gpio = <&gpio4 RK_PB1 GPIO_ACTIVE_LOW>;
+	snps,reset-active-low;
+	snps,reset-delays-us = <0 20000 100000>;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&eth1m0_miim_pins
+		     &eth1m0_tx_bus2_pins
+		     &eth1m0_rx_bus2_pins
+		     &eth1m0_rgmii_clk_pins
+		     &eth1m0_rgmii_bus_pins>;
+
+	tx_delay = <0x20>;
+	phy-handle = <&rgmii1_phy>;
+	status = "okay";
+};
+
+&mdio1 {
+	rgmii1_phy: ethernet-phy@0 {
+		compatible = "ethernet-phy-ieee802.3-c22";
+		reg = <0>;
+	};
+};
+
+&gpio0 {
+	/* J23 40-pin header; names follow physical pin numbering. */
+	gpio-line-names =
+		/* GPIO0_A0-A7 */
+		"", "", "", "", "", "", "", "",
+		/* GPIO0_B0-B7 */
+		"", "", "", "", "", "", "", "",
+		/* GPIO0_C0-C7 */
+		"", "", "", "", "", "", "", "",
+		/* GPIO0_D0-D7 */
+		"", "", "", "", "PIN_8", "PIN_10", "", "";
+};
+
+&gpio1 {
+	gpio-line-names =
+		/* GPIO1_A0-A7 */
+		"", "", "", "", "", "", "", "",
+		/* GPIO1_B0-B7 */
+		"", "", "", "", "", "", "", "",
+		/* GPIO1_C0-C7 */
+		"", "", "", "", "", "", "", "",
+		/* GPIO1_D0-D7 */
+		"", "", "", "", "", "PIN_7", "", "";
+};
+
+&gpio2 {
+	gpio-line-names =
+		/* GPIO2_A0-A7 */
+		"", "", "", "", "", "", "", "",
+		/* GPIO2_B0-B7 */
+		"PIN_33", "PIN_32", "PIN_28", "PIN_15",
+		"PIN_27", "PIN_36", "PIN_22", "PIN_37",
+		/* GPIO2_C0-C7 */
+		"PIN_11", "", "PIN_3", "PIN_5",
+		"PIN_18", "PIN_16", "PIN_26", "PIN_13",
+		/* GPIO2_D0-D7 */
+		"PIN_12", "PIN_35", "PIN_40", "PIN_38",
+		"PIN_23", "PIN_19", "PIN_21", "PIN_24";
+};
+
+&gpio4 {
+	gpio-line-names =
+		/* GPIO4_A0-A7 */
+		"", "", "", "", "", "", "", "",
+		/* GPIO4_B0-B7 */
+		"", "", "", "", "PIN_29", "PIN_31", "", "",
+		/* GPIO4_C0-C7 */
+		"", "", "", "", "", "", "", "",
+		/* GPIO4_D0-D7 */
+		"", "", "", "", "", "", "", "";
+};
