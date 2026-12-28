@@ -707,3 +707,13 @@
 &xo_board_clk {
 	clock-frequency = <38400000>;
 };
+
+&usb_0 {
+	dr_mode = "otg";
+	usb-role-switch;
+};
+
+&usb_1 {
+	dr_mode = "otg";
+	usb-role-switch;
+};
