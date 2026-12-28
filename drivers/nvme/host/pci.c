@@ -4165,6 +4165,12 @@ static const struct pci_device_id nvme_id_table[] = {
 		.driver_data = NVME_QUIRK_DELAY_BEFORE_CHK_RDY |
 				NVME_QUIRK_DISABLE_WRITE_ZEROES|
 				NVME_QUIRK_IGNORE_DEV_SUBNQN, },
+	{ PCI_DEVICE(0x15b7, 0x5003),   /* Sandisk/WDC PC SN520 2280 */
+		.driver_data = NVME_QUIRK_NO_APST },
+	{ PCI_DEVICE(0x15b7, 0x5004),   /* Sandisk/WDC PC SN520 2230 */
+		.driver_data = NVME_QUIRK_NO_APST },
+	{ PCI_DEVICE(0x15b7, 0x5005),   /* Sandisk/WDC PC SN520 2242 */
+		.driver_data = NVME_QUIRK_NO_APST },
 	{ PCI_DEVICE(0x15b7, 0x5008),   /* Sandisk SN530 */
 		.driver_data = NVME_QUIRK_BROKEN_MSI },
 	{ PCI_DEVICE(0x15b7, 0x5009),   /* Sandisk SN550 */
