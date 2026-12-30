@@ -118,6 +118,8 @@ struct snd_soc_dpcm_runtime {
 struct snd_pcm_substream *
 	snd_soc_dpcm_get_substream(struct snd_soc_pcm_runtime *be, int stream);
 
+int snd_soc_dpcm_xrun(struct snd_soc_dpcm *dpcm, int stream);
+
 /* update audio routing between PCMs and any DAI links */
 int snd_soc_dpcm_runtime_update(struct snd_soc_card *card);
 
