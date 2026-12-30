@@ -659,6 +659,7 @@
 &usb_0_qmpphy {
 	vdda-phy-supply = <&vreg_l9d>;
 	vdda-pll-supply = <&vreg_l4d>;
+	refgen-supply = <&vreg_l6d>;
 };
 
 &usb_1_hsphy {
@@ -670,6 +671,7 @@
 &usb_1_qmpphy {
 	vdda-phy-supply = <&vreg_l4b>;
 	vdda-pll-supply = <&vreg_l3b>;
+	refgen-supply = <&vreg_l6b>;
 };
 
 &usb_2_hsphy0 {
