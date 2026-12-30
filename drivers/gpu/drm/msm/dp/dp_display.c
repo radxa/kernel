@@ -5,6 +5,7 @@
 
 #include <linux/module.h>
 #include <linux/slab.h>
+#include <linux/suspend.h>
 #include <linux/uaccess.h>
 #include <linux/debugfs.h>
 #include <linux/component.h>
@@ -2797,6 +2798,14 @@ void msm_dp_display_atomic_disable(struct msm_dp *dp)
 {
 	struct msm_dp_display_private *priv = container_of(dp,
 				struct msm_dp_display_private, msm_dp_display);
+
+	/*
+	 * The audio DSP needs a running link to stop its DP port. During
+	 * suspend userspace is frozen, so let the codec quiesce the stream
+	 * before sending the idle pattern. Do not wait under plugged_lock.
+	 */
+	if (pm_suspend_in_progress() && !dp->mst_active && dp->active_stream_mask)
+		msm_dp_display_audio_notify_disable(priv);
 
 	msm_dp_display_disable_helper(dp, priv->panel, NULL);
 }
