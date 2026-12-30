@@ -118,6 +118,7 @@ struct q6apm_graph {
 /* Graph Operations */
 struct q6apm_graph *q6apm_graph_open(struct device *dev, q6apm_cb cb,
 				     void *priv, int graph_id, int dir);
+int q6apm_dai_suspend_playback(struct snd_soc_dpcm *dpcm, struct q6apm_graph *port);
 int q6apm_graph_close(struct q6apm_graph *graph);
 int q6apm_graph_prepare(struct q6apm_graph *graph);
 int q6apm_graph_start(struct q6apm_graph *graph);

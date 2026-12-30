@@ -434,6 +434,30 @@ static const struct snd_soc_dai_ops q6i2s_ops = {
 	.trigger	= q6apm_lpass_dai_trigger,
 };
 
+static int q6hdmi_suspend(struct snd_soc_pcm_runtime *be)
+{
+	struct snd_soc_dai *cpu = snd_soc_rtd_to_cpu(be, 0);
+	struct q6apm_lpass_dai_data *data = dev_get_drvdata(cpu->dev);
+	struct q6apm_graph *port = NULL;
+	struct snd_soc_dpcm *dpcm;
+	int ret;
+
+	snd_soc_dpcm_mutex_assert_held(be);
+	dpcm = list_first_entry_or_null(&be->dpcm[SNDRV_PCM_STREAM_PLAYBACK].fe_clients,
+					struct snd_soc_dpcm, list_fe);
+	if (!dpcm)
+		return -ENODEV;
+
+	if (data->is_port_started[cpu->id])
+		port = data->graph[cpu->id];
+
+	ret = q6apm_dai_suspend_playback(dpcm, port);
+	if (!ret)
+		data->is_port_started[cpu->id] = false;
+
+	return ret;
+}
+
 static int q6hdmi_prepare(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
 {
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
@@ -455,7 +479,15 @@ static int q6hdmi_prepare(struct snd_pcm_substream *substream, struct snd_soc_da
 		}
 	}
 
-	return q6apm_lpass_dai_prepare(substream, dai);
+	ret = q6apm_lpass_dai_prepare(substream, dai);
+	if (ret)
+		return ret;
+
+	if (rtd->dai_link->no_pcm && rtd->dai_link->num_cpus == 1 &&
+	    rtd->dai_link->num_codecs == 1)
+		hdmi_codec_set_suspend_cb(snd_soc_rtd_to_codec(rtd, 0), q6hdmi_suspend);
+
+	return 0;
 }
 
 static const struct snd_soc_dai_ops q6hdmi_ops = {

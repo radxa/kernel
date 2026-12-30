@@ -212,6 +212,21 @@ static void event_handler_compr(uint32_t opcode, uint32_t token,
 	}
 }
 
+static int q6apm_dai_stop(struct q6apm_dai_rtd *prtd)
+{
+	int ret;
+
+	if (!prtd || prtd->state == Q6APM_STREAM_IDLE)
+		return 0;
+
+	ret = q6apm_graph_stop(prtd->graph);
+	q6apm_free_fragments(prtd->graph, prtd->substream->stream);
+	prtd->state = Q6APM_STREAM_IDLE;
+	prtd->queue_ptr = 0;
+
+	return ret;
+}
+
 static int q6apm_dai_prepare(struct snd_soc_component *component,
 			     struct snd_pcm_substream *substream)
 {
@@ -240,11 +255,7 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
 	if (ret)
 		return ret;
 
-	if (prtd->state) {
-		/* clear the previous setup if any  */
-		q6apm_graph_stop(prtd->graph);
-		q6apm_free_fragments(prtd->graph, substream->stream);
-	}
+	q6apm_dai_stop(prtd);
 
 	prtd->last_pos_index = 0;
 	prtd->pcm_count = snd_pcm_lib_period_bytes(substream);
@@ -464,11 +475,7 @@ static int q6apm_dai_close(struct snd_soc_component *component,
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct q6apm_dai_rtd *prtd = runtime->private_data;
 
-	if (prtd->state) {
-		/* only stop graph that is started */
-		q6apm_graph_stop(prtd->graph);
-		q6apm_free_fragments(prtd->graph, substream->stream);
-	}
+	q6apm_dai_stop(prtd);
 
 	q6apm_graph_close(prtd->graph);
 	prtd->graph = NULL;
@@ -1032,6 +1039,41 @@ static const struct snd_soc_component_driver q6apm_fe_dai_component = {
 	.use_dai_pcm_id = true,
 	.remove_order   = SND_SOC_COMP_ORDER_EARLY,
 };
+
+int q6apm_dai_suspend_playback(struct snd_soc_dpcm *dpcm, struct q6apm_graph *port)
+{
+	struct snd_soc_pcm_runtime *fe = dpcm->fe;
+	struct snd_soc_component *component;
+	struct snd_pcm_substream *substream;
+	int ret;
+
+	snd_soc_dpcm_mutex_assert_held(fe);
+	component = snd_soc_rtdcom_lookup(fe, DRV_NAME);
+	if (!component || component->driver != &q6apm_fe_dai_component)
+		return -EINVAL;
+
+	/*
+	 * The display can go away before the sound card suspends. Require
+	 * a fresh prepare even if userspace keeps the PCM open.
+	 */
+	ret = snd_soc_dpcm_xrun(dpcm, SNDRV_PCM_STREAM_PLAYBACK);
+	if (ret)
+		return ret;
+
+	/*
+	 * The STOP trigger does not stop the DSP graphs. Stop the sink
+	 * before its source, outside the lock used by period callbacks.
+	 */
+	if (port) {
+		ret = q6apm_graph_stop(port);
+		if (ret)
+			return ret;
+	}
+
+	substream = snd_soc_dpcm_get_substream(fe, SNDRV_PCM_STREAM_PLAYBACK);
+	return q6apm_dai_stop(substream->runtime->private_data);
+}
+EXPORT_SYMBOL_GPL(q6apm_dai_suspend_playback);
 
 static int q6apm_dai_probe(struct platform_device *pdev)
 {
