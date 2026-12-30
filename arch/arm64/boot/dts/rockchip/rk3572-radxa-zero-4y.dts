@@ -9,7 +9,7 @@
 
 / {
 	model = "Radxa ZERO 4Y";
-	compatible = "radxa,zero-4y", "rockchip,rk3572";
+	compatible = "radxa,zero-4y", "radxa,zero-4", "rockchip,rk3572";
 
 	aliases {
 		/delete-property/ ethernet1;

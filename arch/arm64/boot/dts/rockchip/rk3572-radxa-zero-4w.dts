@@ -9,7 +9,7 @@
 
 / {
 	model = "Radxa ZERO 4W";
-	compatible = "radxa,zero-4w", "rockchip,rk3572";
+	compatible = "radxa,zero-4w", "radxa,zero-4", "rockchip,rk3572";
 
 	aliases {
 		/* Use serial1 for the onboard AIC8800 Bluetooth controller. */
