@@ -4241,7 +4241,7 @@
 			clocks = <&rpmhcc RPMH_CXO_CLK>;
 			clock-names = "ref";
 
-			resets = <&gcc GCC_QUSB2PHY_SEC_BCR>;
+			resets = <&gcc GCC_USB2_PHY_SEC_BCR>;
 
 			status = "disabled";
 		};
