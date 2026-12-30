@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright (c) 2026 Radxa Computer (Shenzhen) Co., Ltd.
+ */
+
+/dts-v1/;
+
+#include "rk3572-radxa-zero-4.dtsi"
+
+/ {
+	model = "Radxa ZERO 4Y";
+	compatible = "radxa,zero-4y", "radxa,zero-4", "rockchip,rk3572";
+
+	aliases {
+		/delete-property/ ethernet1;
+		ethernet0 = &gmac1;
+	};
+};
+
+&gmac1 {
+	phy-mode = "rgmii-rxid";
+	clock_in_out = "output";
+	phy-supply = <&vcc_3v3_s0>;
+
+	snps,reset-gpio = <&gpio4 RK_PB1 GPIO_ACTIVE_LOW>;
+	snps,reset-active-low;
+	snps,reset-delays-us = <0 20000 100000>;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&eth1m0_miim_pins
+		     &eth1m0_tx_bus2_pins
+		     &eth1m0_rx_bus2_pins
+		     &eth1m0_rgmii_clk_pins
+		     &eth1m0_rgmii_bus_pins>;
+
+	tx_delay = <0x20>;
+	phy-handle = <&rgmii1_phy>;
+	status = "okay";
+};
+
+&mdio1 {
+	rgmii1_phy: ethernet-phy@0 {
+		compatible = "ethernet-phy-ieee802.3-c22";
+		reg = <0>;
+	};
+};
