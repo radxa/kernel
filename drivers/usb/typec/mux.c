@@ -13,6 +13,7 @@
 #include <linux/mutex.h>
 #include <linux/property.h>
 #include <linux/slab.h>
+#include <linux/usb/typec_altmode.h>
 
 #include "class.h"
 #include "mux.h"
@@ -390,9 +391,42 @@ void typec_mux_put(struct typec_mux *mux)
 }
 EXPORT_SYMBOL_GPL(typec_mux_put);
 
-int typec_mux_set(struct typec_mux *mux, struct typec_mux_state *state)
+static int typec_mux_dev_set(struct typec_mux_dev *mux_dev,
+			     struct typec_mux_state *state, bool keep_altmode)
 {
-	struct typec_mux_dev *mux_dev;
+	bool altmode;
+	int ret;
+
+	guard(mutex)(&mux_dev->lock);
+
+	if (keep_altmode && mux_dev->altmode_active) {
+		dev_dbg(&mux_dev->dev, "alternate mode active, ignoring mode %lu\n",
+			state->mode);
+		return 0;
+	}
+
+	ret = mux_dev->set(mux_dev, state);
+	/* A state the mux does not support leaves the mux and the record as is */
+	if (ret == -EOPNOTSUPP)
+		return 0;
+
+	/*
+	 * After a failed set() the state of the mux is unknown: drop the record
+	 * instead of keeping later generic mode updates out indefinitely.
+	 */
+	altmode = !ret && state->alt && state->mode >= TYPEC_STATE_MODAL;
+	if (altmode != mux_dev->altmode_active) {
+		dev_dbg(&mux_dev->dev, "alternate mode %s\n",
+			altmode ? "entered" : "left");
+		mux_dev->altmode_active = altmode;
+	}
+
+	return ret;
+}
+
+static int typec_mux_set_devs(struct typec_mux *mux,
+			      struct typec_mux_state *state, bool keep_altmode)
+{
 	unsigned int i;
 	int ret;
 
@@ -400,20 +434,48 @@ int typec_mux_set(struct typec_mux *mux, struct typec_mux_state *state)
 		return 0;
 
 	for (i = 0; i < mux->num_mux_devs; i++) {
-		mux_dev = mux->mux_devs[i];
-
-		ret = mux_dev->set(mux_dev, state);
-		if (ret && ret != -EOPNOTSUPP)
+		ret = typec_mux_dev_set(mux->mux_devs[i], state, keep_altmode);
+		if (ret)
 			return ret;
 	}
 
 	return 0;
 }
+
+int typec_mux_set(struct typec_mux *mux, struct typec_mux_state *state)
+{
+	return typec_mux_set_devs(mux, state, false);
+}
 EXPORT_SYMBOL_GPL(typec_mux_set);
+
+/**
+ * typec_mux_set_unless_altmode - Set a multiplexer state, keeping alternate modes
+ * @mux: USB Type-C Connector Multiplexer/DeMultiplexer
+ * @state: Multiplexer state
+ *
+ * Like typec_mux_set(), but a multiplexer device that is currently in an
+ * alternate mode is left untouched and counts as success. The check and the
+ * update are done under the device's lock, so a concurrent alternate mode
+ * entry is never overridden, whichever driver performs it.
+ *
+ * Context: May sleep. Takes the multiplexer device lock and calls the set()
+ * callback of the multiplexer.
+ * Return: 0 on success, or a negative error code from the multiplexer.
+ */
+int typec_mux_set_unless_altmode(struct typec_mux *mux,
+				 struct typec_mux_state *state)
+{
+	return typec_mux_set_devs(mux, state, true);
+}
+EXPORT_SYMBOL_GPL(typec_mux_set_unless_altmode);
 
 static void typec_mux_release(struct device *dev)
 {
-	kfree(to_typec_mux_dev(dev));
+	struct typec_mux_dev *mux_dev = to_typec_mux_dev(dev);
+
+	mutex_destroy(&mux_dev->lock);
+	lockdep_unregister_key(&mux_dev->lock_key);
+	kfree(mux_dev);
 }
 
 const struct device_type typec_mux_dev_type = {
@@ -445,6 +507,8 @@ typec_mux_register(struct device *parent, const struct typec_mux_desc *desc)
 		return ERR_PTR(-ENOMEM);
 
 	mux_dev->set = desc->set;
+	lockdep_register_key(&mux_dev->lock_key);
+	__mutex_init(&mux_dev->lock, "typec_mux_dev->lock", &mux_dev->lock_key);
 
 	device_initialize(&mux_dev->dev);
 	mux_dev->dev.parent = parent;
