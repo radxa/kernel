@@ -1038,6 +1038,8 @@
 
 /* E-key Bluetooth */
 &uart2 {
+	pinctrl-0 = <&qup_uart2_default>;
+	pinctrl-names = "default";
 	uart-has-rtscts;
 	status = "okay";
 
