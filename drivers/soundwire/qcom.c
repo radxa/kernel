@@ -15,6 +15,7 @@
 #include <linux/reset.h>
 #include <linux/slab.h>
 #include <linux/pm_wakeirq.h>
+#include <linux/remoteproc/qcom_rproc.h>
 #include <linux/slimbus.h>
 #include <linux/soundwire/sdw.h>
 #include <linux/soundwire/sdw_registers.h>
@@ -221,6 +222,16 @@ struct qcom_swrm_ctrl {
 	u32 slave_status;
 	u32 wr_fifo_depth;
 	bool clock_stop_not_supported;
+	/* The audio DSP is down: an access to the controller resets the SoC */
+	bool dsp_down;
+	/* The audio DSP restarted: reset and enumerate the bus on resume */
+	bool dsp_restarted;
+	/* Runtime PM reference held while the audio DSP is down */
+	bool dsp_down_pm_ref;
+	/* hclk and the IRQ were released while active, before the DSP stopped */
+	bool hclk_released;
+	struct notifier_block ssr_nb;
+	void *ssr_cookie;
 };
 
 struct qcom_swrm_data {
@@ -367,9 +378,18 @@ static int qcom_swrm_ahb_reg_write(struct qcom_swrm_ctrl *ctrl,
 	return SDW_CMD_OK;
 }
 
+/*
+ * The controller sits in the LPASS, which is unclocked while the audio DSP is
+ * down. Accessing it then resets the SoC, so don't.
+ */
 static int qcom_swrm_cpu_reg_read(struct qcom_swrm_ctrl *ctrl, int reg,
 				  u32 *val)
 {
+	if (READ_ONCE(ctrl->dsp_down)) {
+		*val = 0;
+		return SDW_CMD_FAIL;
+	}
+
 	*val = readl(ctrl->mmio + reg);
 	return SDW_CMD_OK;
 }
@@ -377,6 +397,9 @@ static int qcom_swrm_cpu_reg_read(struct qcom_swrm_ctrl *ctrl, int reg,
 static int qcom_swrm_cpu_reg_write(struct qcom_swrm_ctrl *ctrl, int reg,
 				   int val)
 {
+	if (READ_ONCE(ctrl->dsp_down))
+		return SDW_CMD_FAIL;
+
 	writel(val, ctrl->mmio + reg);
 	return SDW_CMD_OK;
 }
@@ -578,23 +601,38 @@ static int qcom_swrm_cmd_fifo_rd_cmd(struct qcom_swrm_ctrl *ctrl,
 	return SDW_CMD_IGNORED;
 }
 
-static int qcom_swrm_get_alert_slave_dev_num(struct qcom_swrm_ctrl *ctrl)
+static void qcom_swrm_handle_slave_alert(struct qcom_swrm_ctrl *ctrl)
 {
-	u32 val, status;
+	u32 val, shift;
 	int dev_num;
 
-	ctrl->reg_read(ctrl, SWRM_MCP_SLV_STATUS, &val);
+	if (ctrl->reg_read(ctrl, SWRM_MCP_SLV_STATUS, &val) != SDW_CMD_OK)
+		return;
 
 	for (dev_num = 1; dev_num <= SDW_MAX_DEVICES; dev_num++) {
-		status = (val >> (dev_num * SWRM_MCP_SLV_STATUS_SZ));
+		shift = dev_num * SWRM_MCP_SLV_STATUS_SZ;
+		if (((val >> shift) & SWRM_MCP_SLV_STATUS_MASK) != SDW_SLAVE_ALERT)
+			continue;
 
-		if ((status & SWRM_MCP_SLV_STATUS_MASK) == SDW_SLAVE_ALERT) {
-			ctrl->status[dev_num] = status & SWRM_MCP_SLV_STATUS_MASK;
-			return dev_num;
+		ctrl->status[dev_num] = SDW_SLAVE_ALERT;
+		sdw_handle_slave_status(&ctrl->bus, ctrl->status);
+
+		/*
+		 * Clearing the peripheral interrupt can return it to ATTACHED
+		 * without a separate enumeration interrupt. Report that change
+		 * without consuming status changes for any other peripheral.
+		 */
+		if (ctrl->reg_read(ctrl, SWRM_MCP_SLV_STATUS, &val) != SDW_CMD_OK)
+			return;
+
+		if (((val >> shift) & SWRM_MCP_SLV_STATUS_MASK) == SDW_SLAVE_ATTACHED) {
+			ctrl->status[dev_num] = SDW_SLAVE_ATTACHED;
+			sdw_handle_slave_status(&ctrl->bus, ctrl->status);
 		}
+		return;
 	}
 
-	return -EINVAL;
+	dev_err_ratelimited(ctrl->dev, "Spurious interrupt without a slave alert\n");
 }
 
 static void qcom_swrm_get_device_status(struct qcom_swrm_ctrl *ctrl)
@@ -717,7 +755,6 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
 	struct qcom_swrm_ctrl *ctrl = dev_id;
 	u32 value, intr_sts, intr_sts_masked, slave_status;
 	u32 i;
-	int devnum;
 	int ret = IRQ_HANDLED;
 	clk_prepare_enable(ctrl->hclk);
 
@@ -733,14 +770,7 @@ static irqreturn_t qcom_swrm_irq_handler(int irq, void *dev_id)
 
 			switch (value) {
 			case SWRM_INTERRUPT_STATUS_SLAVE_PEND_IRQ:
-				devnum = qcom_swrm_get_alert_slave_dev_num(ctrl);
-				if (devnum < 0) {
-					dev_err_ratelimited(ctrl->dev,
-					    "no slave alert found.spurious interrupt\n");
-				} else {
-					sdw_handle_slave_status(&ctrl->bus, ctrl->status);
-				}
-
+				qcom_swrm_handle_slave_alert(ctrl);
 				break;
 			case SWRM_INTERRUPT_STATUS_NEW_SLAVE_ATTACHED:
 			case SWRM_INTERRUPT_STATUS_CHANGE_ENUM_SLAVE_STATUS:
@@ -1547,6 +1577,87 @@ static int swrm_reg_show(struct seq_file *s_file, void *data)
 DEFINE_SHOW_ATTRIBUTE(swrm_reg);
 #endif
 
+static int qcom_swrm_suspend_idle_slave(struct device *dev, void *data)
+{
+	pm_runtime_suspend(dev);
+	return 0;
+}
+
+/*
+ * The audio DSP owns the LPASS clocks, so the controller can't be accessed
+ * from when the DSP starts going down until the clock votes are restored
+ * after it is back, which is later than QCOM_SSR_AFTER_POWERUP. Keep the
+ * controller from suspending meanwhile, as suspending accesses it, and reset
+ * the bus on the next resume, whose clock enable only succeeds once the votes
+ * are back.
+ */
+static int qcom_swrm_ssr_notify(struct notifier_block *nb,
+				unsigned long action, void *data)
+{
+	struct qcom_swrm_ctrl *ctrl = container_of(nb, struct qcom_swrm_ctrl,
+						   ssr_nb);
+	const struct qcom_ssr_notify_data *ssr = data;
+
+	switch (action) {
+	case QCOM_SSR_BEFORE_SHUTDOWN:
+		if (ctrl->dsp_down_pm_ref)
+			break;
+
+		/*
+		 * Masking codec interrupts on card removal can wake a slave.
+		 * Its autosuspend delay may exceed the entire DSP restart,
+		 * keeping the master active and skipping bus reinitialization.
+		 * Suspend idle devices while the clocks are still available.
+		 */
+		if (!ssr->crashed) {
+			device_for_each_child(ctrl->bus.dev, NULL, qcom_swrm_suspend_idle_slave);
+			pm_runtime_suspend(ctrl->bus.dev);
+		}
+
+		/* No transfer in flight from here on */
+		mutex_lock(&ctrl->bus.msg_lock);
+		WRITE_ONCE(ctrl->dsp_restarted, true);
+		WRITE_ONCE(ctrl->dsp_down, true);
+		mutex_unlock(&ctrl->bus.msg_lock);
+
+		if (pm_runtime_get_if_active(ctrl->dev) > 0) {
+			/*
+			 * The DSP is still running, so hclk can still be
+			 * turned off. Do it now, so that resuming after the
+			 * restart can only enable it, and access the
+			 * controller, once the LPASS clocks are back.
+			 */
+			disable_irq(ctrl->irq);
+			clk_disable_unprepare(ctrl->hclk);
+			ctrl->hclk_released = true;
+		} else {
+			pm_runtime_get_noresume(ctrl->dev);
+		}
+		ctrl->dsp_down_pm_ref = true;
+		dev_dbg(ctrl->dev, "audio DSP going down, controller disabled%s\n",
+			ctrl->hclk_released ? " while active" : "");
+		break;
+	case QCOM_SSR_AFTER_POWERUP:
+		if (!ctrl->dsp_down_pm_ref)
+			break;
+
+		ctrl->dsp_down_pm_ref = false;
+		pm_runtime_mark_last_busy(ctrl->dev);
+		/*
+		 * Suspend now, without accessing the controller, so that the
+		 * next user resumes it and resets the bus. If a peripheral is
+		 * still active, suspend once it isn't.
+		 */
+		if (pm_runtime_put_sync_suspend(ctrl->dev) < 0)
+			pm_request_autosuspend(ctrl->dev);
+		break;
+	default:
+		break;
+	}
+
+	return NOTIFY_OK;
+}
+
 static int qcom_swrm_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -1695,6 +1806,18 @@ static int qcom_swrm_probe(struct platform_device *pdev)
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
 
+	/* Only an MMIO controller is in the LPASS */
+	if (ctrl->mmio) {
+		ctrl->ssr_nb.notifier_call = qcom_swrm_ssr_notify;
+		ctrl->ssr_cookie = qcom_register_ssr_notifier("lpass",
+							      &ctrl->ssr_nb);
+		if (IS_ERR(ctrl->ssr_cookie)) {
+			dev_warn(dev, "failed to register for audio DSP restarts: %ld\n",
+				 PTR_ERR(ctrl->ssr_cookie));
+			ctrl->ssr_cookie = NULL;
+		}
+	}
+
 #ifdef CONFIG_DEBUG_FS
 	ctrl->debugfs = debugfs_create_dir("qualcomm-sdw", ctrl->bus.debugfs);
 	debugfs_create_file("qualcomm-registers", 0400, ctrl->debugfs, ctrl,
@@ -1715,13 +1838,39 @@ static void qcom_swrm_remove(struct platform_device *pdev)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(&pdev->dev);
 
+	if (ctrl->ssr_cookie)
+		qcom_unregister_ssr_notifier(ctrl->ssr_cookie, &ctrl->ssr_nb);
+
 	sdw_bus_master_delete(&ctrl->bus);
 	clk_disable_unprepare(ctrl->hclk);
+}
+
+/*
+ * The controller can be power collapsed while it is runtime suspended, e.g.
+ * when the ADSP restarts and drops its LPASS votes. Everything programmed by
+ * qcom_swrm_init() is then back at reset values, which a clock stop exit
+ * can't recover from. qcom_swrm_init() always sets the enable bit.
+ */
+static bool qcom_swrm_lost_context(struct qcom_swrm_ctrl *ctrl)
+{
+	u32 val;
+
+	if (ctrl->reg_read(ctrl, SWRM_COMP_CFG_ADDR, &val))
+		return false;
+
+	return !(val & SWRM_COMP_CFG_ENABLE_MSK);
+}
+
+static void qcom_swrm_unmask_wake_irq(struct qcom_swrm_ctrl *ctrl)
+{
+	if (ctrl->wake_irq > 0 && irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq)))
+		enable_irq(ctrl->wake_irq);
 }
 
 static int __maybe_unused swrm_runtime_resume(struct device *dev)
 {
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
+	bool reinit;
 	int ret;
 
 	if (ctrl->wake_irq > 0) {
@@ -1729,9 +1878,37 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 			disable_irq_nosync(ctrl->wake_irq);
 	}
 
-	clk_prepare_enable(ctrl->hclk);
+	/*
+	 * The controller is inaccessible until the DSP has accepted
+	 * the LPASS clock requests again.
+	 */
+	ret = clk_prepare_enable(ctrl->hclk);
+	if (ret) {
+		qcom_swrm_unmask_wake_irq(ctrl);
+		return ret;
+	}
 
-	if (ctrl->clock_stop_not_supported) {
+	reinit = ctrl->clock_stop_not_supported;
+	if (READ_ONCE(ctrl->dsp_restarted)) {
+		WRITE_ONCE(ctrl->dsp_restarted, false);
+		WRITE_ONCE(ctrl->dsp_down, false);
+		sdw_clear_slave_status(&ctrl->bus, SDW_UNATTACH_REQUEST_MASTER_RESET);
+		reset_control_reset(ctrl->audio_cgcr);
+		reinit = true;
+	} else if (!reinit) {
+		reset_control_reset(ctrl->audio_cgcr);
+
+		if (qcom_swrm_lost_context(ctrl)) {
+			dev_info(ctrl->dev, "lost context while suspended, reinitializing\n");
+			/* The peripherals lost sync with the reset bus as well */
+			sdw_clear_slave_status(&ctrl->bus,
+					       SDW_UNATTACH_REQUEST_MASTER_RESET);
+			reinit = true;
+		}
+	}
+
+	enable_irq(ctrl->irq);
+	if (reinit) {
 		reinit_completion(&ctrl->enumeration);
 		ctrl->reg_write(ctrl, SWRM_COMP_SW_RESET, 0x01);
 		usleep_range(100, 105);
@@ -1748,8 +1925,6 @@ static int __maybe_unused swrm_runtime_resume(struct device *dev)
 		qcom_swrm_get_device_status(ctrl);
 		sdw_handle_slave_status(&ctrl->bus, ctrl->status);
 	} else {
-		reset_control_reset(ctrl->audio_cgcr);
-
 		if (ctrl->version == SWRM_VERSION_1_7_0) {
 			ctrl->reg_write(ctrl, SWRM_LINK_MANAGER_EE, SWRM_EE_CPU);
 			ctrl->reg_write(ctrl, SWRM_MCP_BUS_CTRL,
@@ -1789,6 +1964,24 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
 	struct qcom_swrm_ctrl *ctrl = dev_get_drvdata(dev);
 	int ret;
 
+	/*
+	 * After an audio DSP restart, the bus can't stop its clock and is
+	 * reset on resume anyway. Failing the suspend would leave the
+	 * controller active for good.
+	 */
+	if (READ_ONCE(ctrl->dsp_restarted)) {
+		if (ctrl->hclk_released) {
+			/* Released before the DSP stopped */
+			ctrl->hclk_released = false;
+		} else {
+			disable_irq(ctrl->irq);
+			clk_disable_unprepare(ctrl->hclk);
+		}
+		qcom_swrm_unmask_wake_irq(ctrl);
+		dev_dbg(dev, "suspended after audio DSP restart\n");
+		return 0;
+	}
+
 	swrm_wait_for_wr_fifo_done(ctrl);
 	if (!ctrl->clock_stop_not_supported) {
 		/* Mask bus clash interrupt */
@@ -1813,14 +2006,12 @@ static int __maybe_unused swrm_runtime_suspend(struct device *dev)
 		}
 	}
 
+	disable_irq(ctrl->irq);
 	clk_disable_unprepare(ctrl->hclk);
 
 	usleep_range(300, 305);
 
-	if (ctrl->wake_irq > 0) {
-		if (irqd_irq_disabled(irq_get_irq_data(ctrl->wake_irq)))
-			enable_irq(ctrl->wake_irq);
-	}
+	qcom_swrm_unmask_wake_irq(ctrl);
 
 	return 0;
 }

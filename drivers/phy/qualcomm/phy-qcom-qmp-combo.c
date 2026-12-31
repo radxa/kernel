@@ -2590,6 +2590,7 @@ struct qmp_combo {
 	int num_clks;
 	struct reset_control_bulk_data *resets;
 	struct regulator_bulk_data *vregs;
+	int num_vregs;
 
 	struct mutex phy_mutex;
 	int init_count;
@@ -4092,7 +4093,7 @@ static int qmp_combo_com_init(struct qmp_combo *qmp)
 		return 0;
 	}
 
-	ret = regulator_bulk_enable(cfg->num_vregs, qmp->vregs);
+	ret = regulator_bulk_enable(qmp->num_vregs, qmp->vregs);
 	if (ret) {
 		dev_err(qmp->dev, "failed to enable regulators, err=%d\n", ret);
 		return ret;
@@ -4131,7 +4132,7 @@ err_disable_clocks:
 err_assert_reset:
 	reset_control_bulk_assert(cfg->num_resets, qmp->resets);
 err_disable_regulators:
-	regulator_bulk_disable(cfg->num_vregs, qmp->vregs);
+	regulator_bulk_disable(qmp->num_vregs, qmp->vregs);
 
 	return ret;
 }
@@ -4148,7 +4149,7 @@ static int qmp_combo_com_exit(struct qmp_combo *qmp)
 	clk_disable_unprepare(qmp->pipe_clk);
 	clk_bulk_disable_unprepare(qmp->num_clks, qmp->clks);
 
-	regulator_bulk_disable(cfg->num_vregs, qmp->vregs);
+	regulator_bulk_disable(qmp->num_vregs, qmp->vregs);
 
 	return 0;
 }
@@ -4612,6 +4613,21 @@ static int qmp_combo_reset_init(struct qmp_combo *qmp)
 		return dev_err_probe(dev, ret, "failed to get resets\n");
 
 	return 0;
+}
+
+static int qmp_combo_vreg_init(struct qmp_combo *qmp)
+{
+	const struct regulator_bulk_data *vregs = qmp->cfg->vreg_list;
+	struct device *dev = qmp->dev;
+
+	qmp->num_vregs = qmp->cfg->num_vregs;
+	if (qmp->cfg == &sc8280xp_usb43dpphy_cfg &&
+	    of_property_present(dev->of_node, "refgen-supply")) {
+		vregs = qmp_phy_vreg_refgen;
+		qmp->num_vregs = ARRAY_SIZE(qmp_phy_vreg_refgen);
+	}
+
+	return devm_regulator_bulk_get_const(dev, qmp->num_vregs, vregs, &qmp->vregs);
 }
 
 static int qmp_combo_clk_init(struct qmp_combo *qmp)
@@ -5302,8 +5318,7 @@ static int qmp_combo_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = devm_regulator_bulk_get_const(dev, qmp->cfg->num_vregs,
-					qmp->cfg->vreg_list, &qmp->vregs);
+	ret = qmp_combo_vreg_init(qmp);
 	if (ret)
 		return ret;
 

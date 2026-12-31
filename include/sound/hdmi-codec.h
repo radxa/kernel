@@ -169,9 +169,16 @@ struct snd_soc_component;
 struct snd_soc_dai;
 struct snd_soc_jack;
 
+typedef int (*hdmi_codec_suspend_cb)(struct snd_soc_pcm_runtime *rtd);
+
 #if IS_REACHABLE(CONFIG_SND_SOC_HDMI_CODEC)
+void hdmi_codec_set_suspend_cb(struct snd_soc_dai *dai, hdmi_codec_suspend_cb suspend);
 int hdmi_codec_get_dp_mst_stream(struct snd_soc_dai *dai);
 #else
+static inline void hdmi_codec_set_suspend_cb(struct snd_soc_dai *dai, hdmi_codec_suspend_cb suspend)
+{
+}
+
 static inline int hdmi_codec_get_dp_mst_stream(struct snd_soc_dai *dai)
 {
 	return -EOPNOTSUPP;

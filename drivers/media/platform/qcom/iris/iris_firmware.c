@@ -200,7 +200,7 @@ static void iris_detect_firmware(struct iris_core *core, const char *fw_name,
 
 #define IRIS_FW_START_ADDR		0x0
 
-static void iris_sc7280_configure_non_tz_sid(struct iris_core *core)
+static void iris_configure_non_tz_sid(struct iris_core *core)
 {
 	static const struct {
 		u32 offset;
@@ -214,11 +214,16 @@ static void iris_sc7280_configure_non_tz_sid(struct iris_core *core)
 		{ VCODEC_SEC_THRESHOLD_NON_VCL_H264, 0x3138 },
 		{ VCODEC_SEC_THRESHOLD_NON_VCL_MP2, 0x640 },
 	};
+	struct device_node *np = core->dev->of_node;
+	bool sc8280xp;
 	u32 value;
 	unsigned int i;
 
-	if (!of_device_is_compatible(core->dev->of_node, "qcom,sc7280-venus") ||
-	    core->iris_firmware_data != &iris_hfi_gen2_data)
+	if (core->iris_firmware_data != &iris_hfi_gen2_data)
+		return;
+
+	sc8280xp = of_device_is_compatible(np, "qcom,sc8280xp-iris");
+	if (!sc8280xp && !of_device_is_compatible(np, "qcom,sc7280-venus"))
 		return;
 
 	/*
@@ -235,10 +240,17 @@ static void iris_sc7280_configure_non_tz_sid(struct iris_core *core)
 	for (i = 0; i < ARRAY_SIZE(thresholds); i++)
 		writel(thresholds[i].value, core->reg_base + thresholds[i].offset);
 
-	value = readl(core->reg_base + VCODEC_CP_VP8_SECURE_OVERRIDE);
-	writel(value & ~BIT(0), core->reg_base + VCODEC_CP_VP8_SECURE_OVERRIDE);
-	value = readl(core->reg_base + VCODEC_CP_VP9_SECURE_OVERRIDE);
-	writel(value & ~BIT(0), core->reg_base + VCODEC_CP_VP9_SECURE_OVERRIDE);
+	if (sc8280xp) {
+		/* Makena also overrides stream IDs 12 through 14. */
+		for (i = 12; i <= 14; i++)
+			writel(BIT(0), core->reg_base + VCODEC_SEC_SID_OVERRIDE(i));
+	} else {
+		value = readl(core->reg_base + VCODEC_CP_VP8_SECURE_OVERRIDE);
+		writel(value & ~BIT(0), core->reg_base + VCODEC_CP_VP8_SECURE_OVERRIDE);
+		value = readl(core->reg_base + VCODEC_CP_VP9_SECURE_OVERRIDE);
+		writel(value & ~BIT(0), core->reg_base + VCODEC_CP_VP9_SECURE_OVERRIDE);
+	}
+
 	writel(BIT(0), core->reg_base + VCODEC_SEC_SID_OVERRIDE(0xf));
 	writel(BIT(0), core->reg_base + VCODEC_SEC_SID_OVERRIDE(1));
 	writel(BIT(0), core->reg_base + VCODEC_SEC_SID_OVERRIDE(7));
@@ -255,7 +267,7 @@ static void iris_reset_cpu_no_tz(struct iris_core *core)
 	writel(fw_size, core->reg_base + WRAPPER_NONPIX_START_ADDR);
 	writel(fw_size, core->reg_base + WRAPPER_NONPIX_END_ADDR);
 
-	iris_sc7280_configure_non_tz_sid(core);
+	iris_configure_non_tz_sid(core);
 
 	/* Bring XTSS out of reset */
 	writel(0, core->reg_base + WRAPPER_TZ_XTSS_SW_RESET);

@@ -29,6 +29,7 @@
 
 #define TC9563_PORT_L0S_DELAY		0x82496c
 #define TC9563_PORT_L1_DELAY		0x824970
+#define TC9563_PORT_ASPM_L12_SUPPORTED	0x82498c
 
 #define TC9563_EMBEDDED_ETH_DELAY	0x8200d8
 #define TC9563_ETH_L1_DELAY_MASK	GENMASK(27, 18)
@@ -285,6 +286,28 @@ static int tc9563_pwrctrl_set_port_l0s_l1_entry_delay(struct tc9563_pwrctrl *tc9
 	return tc9563_pwrctrl_i2c_write(tc9563->client,
 			is_l1 ? TC9563_PORT_L1_DELAY : TC9563_PORT_L0S_DELAY,
 			units);
+}
+
+/*
+ * The integrated Ethernet MACs cannot pass received frames to the host while
+ * the upstream link wakes up from an L1 substate. Waking up from L1.2 takes
+ * longer than their receive FIFOs can cover at 2.5 Gb/s and above, so do not
+ * advertise ASPM L1.2 on the upstream port when they are in use.
+ */
+static int tc9563_pwrctrl_disable_usp_aspm_l12(struct tc9563_pwrctrl *tc9563)
+{
+	int ret;
+
+	if (tc9563->cfg[TC9563_VDSP].disable_port)
+		return 0;
+
+	ret = tc9563_pwrctrl_i2c_write(tc9563->client, TC9563_PORT_SELECT,
+				       BIT(TC9563_USP));
+	if (ret)
+		return ret;
+
+	return tc9563_pwrctrl_i2c_write(tc9563->client,
+					TC9563_PORT_ASPM_L12_SUPPORTED, 0);
 }
 
 static int tc9563_pwrctrl_set_eth_l0s_l1_entry_delay(struct tc9563_pwrctrl *tc9563,
@@ -573,6 +596,12 @@ static int tc9563_pwrctrl_power_on(struct pci_pwrctrl *pwrctrl)
 		}
 	}
 
+	ret = tc9563_pwrctrl_disable_usp_aspm_l12(tc9563);
+	if (ret) {
+		dev_err(dev, "Disabling ASPM L1.2 on the upstream port failed\n");
+		goto power_off;
+	}
+
 	/* Configure the integrated Ethernet MAC endpoint */
 	ret = tc9563_pwrctrl_set_eth_l0s_l1_entry_delay(tc9563, false,
 							tc9563->ep_cfg.l0s_delay);
@@ -613,6 +642,11 @@ static void tc9563_pwrctrl_put_adapter(void *data)
 	i2c_put_adapter(adapter);
 }
 
+static void tc9563_pwrctrl_del_link(void *data)
+{
+	device_link_del(data);
+}
+
 static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 {
 	struct device_node *node = pdev->dev.of_node;
@@ -640,6 +674,26 @@ static int tc9563_pwrctrl_probe(struct platform_device *pdev)
 				       tc9563->adapter);
 	if (ret)
 		return ret;
+
+	/*
+	 * The host controller powers the switch on from its noirq resume
+	 * callback, and that programs the switch over I2C. Make the host
+	 * controller a consumer of the I2C controller so that the I2C
+	 * controller is resumed first and suspended last.
+	 */
+	if (dev->parent && tc9563->adapter->dev.parent) {
+		struct device_link *link;
+
+		link = device_link_add(dev->parent, tc9563->adapter->dev.parent,
+				       DL_FLAG_STATELESS);
+		if (!link)
+			return dev_err_probe(dev, -EINVAL,
+					     "Failed to link host to I2C controller\n");
+
+		ret = devm_add_action_or_reset(dev, tc9563_pwrctrl_del_link, link);
+		if (ret)
+			return ret;
+	}
 
 	tc9563->client = devm_i2c_new_dummy_device(dev, tc9563->adapter, addr);
 	if (IS_ERR(tc9563->client))

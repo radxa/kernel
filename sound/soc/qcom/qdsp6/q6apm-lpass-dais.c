@@ -10,6 +10,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
+#include <linux/soc/qcom/apr.h>
 #include <sound/hdmi-codec.h>
 #include <sound/pcm.h>
 #include <sound/soc.h>
@@ -433,6 +434,30 @@ static const struct snd_soc_dai_ops q6i2s_ops = {
 	.trigger	= q6apm_lpass_dai_trigger,
 };
 
+static int q6hdmi_suspend(struct snd_soc_pcm_runtime *be)
+{
+	struct snd_soc_dai *cpu = snd_soc_rtd_to_cpu(be, 0);
+	struct q6apm_lpass_dai_data *data = dev_get_drvdata(cpu->dev);
+	struct q6apm_graph *port = NULL;
+	struct snd_soc_dpcm *dpcm;
+	int ret;
+
+	snd_soc_dpcm_mutex_assert_held(be);
+	dpcm = list_first_entry_or_null(&be->dpcm[SNDRV_PCM_STREAM_PLAYBACK].fe_clients,
+					struct snd_soc_dpcm, list_fe);
+	if (!dpcm)
+		return -ENODEV;
+
+	if (data->is_port_started[cpu->id])
+		port = data->graph[cpu->id];
+
+	ret = q6apm_dai_suspend_playback(dpcm, port);
+	if (!ret)
+		data->is_port_started[cpu->id] = false;
+
+	return ret;
+}
+
 static int q6hdmi_prepare(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
 {
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
@@ -454,7 +479,15 @@ static int q6hdmi_prepare(struct snd_pcm_substream *substream, struct snd_soc_da
 		}
 	}
 
-	return q6apm_lpass_dai_prepare(substream, dai);
+	ret = q6apm_lpass_dai_prepare(substream, dai);
+	if (ret)
+		return ret;
+
+	if (rtd->dai_link->no_pcm && rtd->dai_link->num_cpus == 1 &&
+	    rtd->dai_link->num_codecs == 1)
+		hdmi_codec_set_suspend_cb(snd_soc_rtd_to_codec(rtd, 0), q6hdmi_suspend);
+
+	return 0;
 }
 
 static const struct snd_soc_dai_ops q6hdmi_ops = {
@@ -544,6 +577,33 @@ static void q6apm_lpass_dai_clocks_action(void *data)
 	q6apm_lpass_dai_put_clocks(data);
 }
 
+/*
+ * After a DSP restart, registering the last DAI can immediately bind the
+ * sound card. Its codecs need LPASS clocks. The clock provider survives
+ * the restart, but its votes only work once the sibling PRM has probed.
+ */
+static bool q6apm_lpass_prm_ready(struct device *dev)
+{
+	struct device_node *gpr __free(device_node) = of_get_parent(dev->parent->of_node);
+	struct device_node *np __free(device_node) = of_get_compatible_child(gpr, "qcom,q6prm");
+	struct device_node *cc __free(device_node) = NULL;
+	struct device *prm __free(put_device) = NULL;
+
+	if (!of_device_is_available(np))
+		return true;
+
+	cc = of_get_available_child_by_name(np, "clock-controller");
+	if (!cc)
+		return true;
+
+	prm = bus_find_device_by_of_node(&aprbus, np);
+	if (!prm)
+		return false;
+
+	guard(device)(prm);
+	return device_is_bound(prm);
+}
+
 static int q6apm_lpass_dai_dev_probe(struct platform_device *pdev)
 {
 	struct q6dsp_audio_port_dai_driver_config cfg;
@@ -552,6 +612,9 @@ static int q6apm_lpass_dai_dev_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	int num_dais;
 	int ret;
+
+	if (IS_ENABLED(CONFIG_SND_SOC_QDSP6_PRM) && !q6apm_lpass_prm_ready(dev))
+		return -EPROBE_DEFER;
 
 	dai_data = devm_kzalloc(dev, sizeof(*dai_data), GFP_KERNEL);
 	if (!dai_data)

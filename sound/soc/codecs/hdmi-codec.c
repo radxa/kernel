@@ -8,6 +8,7 @@
 #include <linux/cleanup.h>
 #include <linux/module.h>
 #include <linux/string.h>
+#include <linux/suspend.h>
 #include <linux/workqueue.h>
 #include <sound/core.h>
 #include <sound/jack.h>
@@ -298,6 +299,8 @@ struct hdmi_codec_priv {
 	u8 iec_status[AES_IEC958_STATUS_SIZE];
 	struct snd_info_entry *proc_entry;
 	struct snd_soc_component *component;
+	/* One-shot callback for the prepared stream, protected by lock */
+	hdmi_codec_suspend_cb suspend;
 	/* Open stream and the DP MST stream it was prepared for, PCM mutex */
 	struct snd_pcm_substream *substream;
 	int dp_mst_stream;
@@ -528,6 +531,7 @@ static void hdmi_codec_shutdown(struct snd_pcm_substream *substream,
 
 	guard(mutex)(&hcp->lock);
 	hcp->busy = false;
+	hcp->suspend = NULL;
 	hcp->substream = NULL;
 }
 
@@ -1174,6 +1178,36 @@ unlock:
 	snd_soc_dpcm_mutex_unlock(card);
 }
 
+static void hdmi_codec_suspend_stream(struct hdmi_codec_priv *hcp)
+{
+	struct snd_soc_pcm_runtime *rtd;
+	struct device *dev;
+	int ret;
+
+	/* Keep the stream and card alive until the callback has returned. */
+	lockdep_assert_held(&hcp->lock);
+	if (!hcp->suspend || !hcp->substream)
+		return;
+
+	/*
+	 * The display can hold its own locks here. Close takes the PCM
+	 * mutex before hcp->lock, so never wait for the PCM mutex.
+	 */
+	rtd = snd_soc_substream_to_rtd(hcp->substream);
+	if (!mutex_trylock(&rtd->card->pcm_mutex))
+		return;
+
+	dev = hcp->component->dev;
+	ret = hcp->suspend(rtd);
+	if (ret) {
+		dev_err(dev, "Failed to suspend HDMI audio: %d\n", ret);
+	} else {
+		hcp->suspend = NULL;
+		hcp->hcd.ops->audio_shutdown(dev->parent, hcp->hcd.data);
+	}
+	snd_soc_dpcm_mutex_unlock(rtd);
+}
+
 static void plugged_cb(struct device *dev, bool plugged)
 {
 	struct hdmi_codec_priv *hcp = dev_get_drvdata(dev);
@@ -1195,6 +1229,10 @@ static void plugged_cb(struct device *dev, bool plugged)
 		}
 		hdmi_codec_jack_report(hcp, SND_JACK_AVOUT);
 	} else {
+		if (pm_suspend_in_progress()) {
+			scoped_guard(mutex_try, &hcp->lock)
+				hdmi_codec_suspend_stream(hcp);
+		}
 		hdmi_codec_jack_report(hcp, 0);
 		memset(hcp->eld, 0, sizeof(hcp->eld));
 	}
@@ -1351,6 +1389,10 @@ static void hdmi_remove(struct snd_soc_component *component)
 		hcp->hcd.ops->hook_dp_mst_plugged_cb(component->dev->parent,
 						     hcp->hcd.data, NULL, NULL);
 
+	/* Drain a suspend notification before the card goes away. */
+	scoped_guard(mutex, &hcp->lock)
+		hcp->suspend = NULL;
+
 	cancel_work_sync(&hcp->dp_mst_work);
 
 	/* The jacks are freed with the card. */
@@ -1371,6 +1413,31 @@ static const struct snd_soc_component_driver hdmi_driver = {
 	.endianness		= 1,
 	.set_jack		= hdmi_codec_set_jack,
 };
+
+/**
+ * hdmi_codec_set_suspend_cb() - quiesce a running audio source on system sleep
+ * @dai: HDMI codec DAI
+ * @suspend: stop the source before the display link is disabled
+ *
+ * Set by the CPU DAI during prepare, under the card PCM mutex. The callback
+ * runs under the same mutex, before audio_shutdown(), and must not call
+ * back into the codec. It is cleared on success or when the PCM closes.
+ * Only use for links that can restart from prepare without closing the PCM.
+ */
+void hdmi_codec_set_suspend_cb(struct snd_soc_dai *dai, hdmi_codec_suspend_cb suspend)
+{
+	struct hdmi_codec_priv *hcp;
+
+	if (dai->component->driver != &hdmi_driver)
+		return;
+
+	snd_soc_dpcm_mutex_assert_held(dai->component->card);
+	hcp = snd_soc_dai_get_drvdata(dai);
+	guard(mutex)(&hcp->lock);
+	if (hcp->substream && hcp->substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+		hcp->suspend = suspend;
+}
+EXPORT_SYMBOL_GPL(hdmi_codec_set_suspend_cb);
 
 /**
  * hdmi_codec_get_dp_mst_stream() - get the DisplayPort MST stream of the audio

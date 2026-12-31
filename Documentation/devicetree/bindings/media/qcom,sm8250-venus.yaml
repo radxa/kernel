@@ -26,6 +26,7 @@ allOf:
           maxItems: 2
     else:
       properties:
+        video-firmware: false
         iommus:
           maxItems: 1
 
@@ -85,6 +86,20 @@ properties:
     items:
       - const: bus
       - const: core
+
+  video-firmware:
+    type: object
+    additionalProperties: false
+    description:
+      Separate IOMMU stream for the video firmware when the OS manages
+      its address space and controls firmware startup without TrustZone.
+
+    properties:
+      iommus:
+        maxItems: 1
+
+    required:
+      - iommus
 
   video-decoder:
     type: object

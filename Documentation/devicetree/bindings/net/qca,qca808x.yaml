@@ -17,6 +17,8 @@ description:
 
   By default this special PIN is set to LED function.
 
+  Additionally, up to four power supplies may be separately specified.
+
 allOf:
   - $ref: ethernet-phy.yaml#
 
@@ -41,6 +43,18 @@ properties:
     description:
       GPIO connected to the active-low INTn_WOL output for Wake-on-LAN.
 
+  avdd18-supply:
+    description: 1.8v analog power supply.
+
+  vdd-supply:
+    description: 1.05v power supply.
+
+  vdd18-supply:
+    description: 1.8v power supply.
+
+  vdd125-supply:
+    description: (1.25v to 1.98v) LDO regulator power supply.
+
 unevaluatedProperties: false
 
 examples:
@@ -57,6 +71,8 @@ examples:
             reg = <0>;
             qca,led-mode = <2>;
             wakeup-gpios = <&gpio 1 GPIO_ACTIVE_LOW>;
+
+            vdd18-supply = <&phy_vreg_1v8>;
 
             leds {
                 #address-cells = <1>;

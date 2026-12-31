@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
+#include <linux/remoteproc/qcom_rproc.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/soc/qcom/apr.h>
@@ -26,6 +27,8 @@ struct apm_graph_mgmt_cmd {
 } __packed;
 
 #define APM_GRAPH_MGMT_PSIZE(p, n) ALIGN(struct_size(p, sub_graph_id_list, n), 8)
+#define Q6APM_SPF_POLL_MS	100
+#define Q6APM_SPF_READY_MS	5000
 
 static struct q6apm *g_apm;
 
@@ -150,6 +153,45 @@ static int q6apm_get_apm_state(struct q6apm *apm)
 	q6apm_send_cmd_sync(apm, pkt, APM_CMD_RSP_GET_SPF_STATE);
 
 	return apm->state;
+}
+
+/*
+ * Right after the DSP boots, the SPF drops commands without replying. Poll
+ * GET_SPF_STATE with a short timeout per try instead of the 5 s one of
+ * q6apm_send_cmd_sync(), so a dropped command does not stall the probe.
+ */
+static bool q6apm_wait_spf_ready(struct q6apm *apm)
+{
+	unsigned long timeout = jiffies + msecs_to_jiffies(Q6APM_SPF_READY_MS);
+	gpr_device_t *gdev = apm->gdev;
+
+	do {
+		struct gpr_pkt *pkt __free(kfree) =
+			audioreach_alloc_apm_cmd_pkt(0, APM_CMD_GET_SPF_STATE, 0);
+		long rc;
+
+		if (IS_ERR(pkt))
+			return false;
+
+		mutex_lock(&apm->lock);
+		apm->result.opcode = 0;
+		apm->state = 0;
+		rc = gpr_send_pkt(gdev, pkt);
+		if (rc >= 0)
+			rc = wait_event_timeout(apm->wait,
+					apm->result.opcode == APM_CMD_RSP_GET_SPF_STATE,
+					msecs_to_jiffies(Q6APM_SPF_POLL_MS));
+		mutex_unlock(&apm->lock);
+
+		if (apm->state)
+			return true;
+
+		/* A timeout has already waited, anything else backs off */
+		if (rc)
+			msleep(Q6APM_SPF_POLL_MS);
+	} while (time_before(jiffies, timeout));
+
+	return false;
 }
 
 bool q6apm_is_adsp_ready(void)
@@ -874,6 +916,22 @@ static const struct snd_soc_component_driver q6apm_audio_component = {
 	.remove_order   = SND_SOC_COMP_ORDER_LAST,
 };
 
+/*
+ * Removing the DAIs unbinds the sound card. Do this before SoundWire
+ * stops its controllers so the codec can still mask its interrupts.
+ * On a crash the DSP and its clocks may already be inaccessible.
+ */
+static int q6apm_ssr_notify(struct notifier_block *nb, unsigned long action, void *data)
+{
+	struct q6apm *apm = container_of(nb, struct q6apm, ssr_nb);
+	const struct qcom_ssr_notify_data *ssr = data;
+
+	if (action == QCOM_SSR_BEFORE_SHUTDOWN && !ssr->crashed)
+		of_platform_depopulate(apm->dev);
+
+	return NOTIFY_OK;
+}
+
 static int apm_probe(gpr_device_t *gdev)
 {
 	struct device *dev = &gdev->dev;
@@ -900,23 +958,49 @@ static int apm_probe(gpr_device_t *gdev)
 	dev_set_drvdata(dev, apm);
 	g_apm = apm;
 
-	q6apm_get_apm_state(apm);
+	/*
+	 * Once the component is registered a card can bind and send commands
+	 * at once, so wait for the SPF first.
+	 */
+	if (!q6apm_wait_spf_ready(apm))
+		dev_warn(dev, "SPF not ready\n");
 
 	ret = snd_soc_register_component(dev, &q6apm_audio_component, NULL, 0);
-	if (ret < 0) {
-		dev_err(dev, "failed to register q6apm: %d\n", ret);
-		return ret;
-	}
+	if (ret < 0)
+		goto clear_apm;
 
 	ret = of_platform_populate(dev->of_node, NULL, NULL, dev);
 	if (ret)
-		snd_soc_unregister_component(dev);
+		goto unregister_component;
 
+	if (IS_REACHABLE(CONFIG_QCOM_RPROC_COMMON) && gdev->domain_id == GPR_DOMAIN_ID_ADSP) {
+		apm->ssr_nb.notifier_call = q6apm_ssr_notify;
+		/* Run before the LPASS SoundWire notifiers. */
+		apm->ssr_nb.priority = 1;
+		apm->ssr_cookie = qcom_register_ssr_notifier("lpass", &apm->ssr_nb);
+		if (IS_ERR(apm->ssr_cookie)) {
+			ret = PTR_ERR(apm->ssr_cookie);
+			goto unregister_component;
+		}
+	}
+
+	return 0;
+
+unregister_component:
+	of_platform_depopulate(dev);
+	snd_soc_unregister_component(dev);
+clear_apm:
+	g_apm = NULL;
 	return ret;
 }
 
 static void apm_remove(gpr_device_t *gdev)
 {
+	struct q6apm *apm = dev_get_drvdata(&gdev->dev);
+
+	if (IS_REACHABLE(CONFIG_QCOM_RPROC_COMMON) && apm->ssr_cookie)
+		qcom_unregister_ssr_notifier(apm->ssr_cookie, &apm->ssr_nb);
+
 	g_apm = NULL;
 	of_platform_depopulate(&gdev->dev);
 	snd_soc_unregister_component(&gdev->dev);

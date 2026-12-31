@@ -2591,6 +2591,61 @@ static int dpcm_fe_dai_trigger(struct snd_pcm_substream *substream, int cmd)
 	return dpcm_fe_dai_do_trigger(substream, cmd);
 }
 
+/**
+ * snd_soc_dpcm_xrun() - force a dedicated PCM route to be prepared again
+ * @dpcm: link whose back end is losing its configuration
+ * @stream: stream direction
+ *
+ * The caller holds the card PCM mutex. Only handle a one-to-one route so
+ * that no unrelated PCM or shared back end is stopped.
+ *
+ * Return: zero on success or a negative error code.
+ */
+int snd_soc_dpcm_xrun(struct snd_soc_dpcm *dpcm, int stream)
+{
+	struct snd_soc_pcm_runtime *fe = dpcm->fe;
+	struct snd_soc_pcm_runtime *be = dpcm->be;
+	struct snd_pcm_substream *substream;
+	int ret;
+
+	snd_soc_dpcm_mutex_assert_held(fe);
+	if (!fe->pcm || fe->compr || !list_is_singular(&be->dpcm[stream].fe_clients) ||
+	    !list_is_singular(&fe->dpcm[stream].be_clients))
+		return -EBUSY;
+
+	substream = snd_soc_dpcm_get_substream(fe, stream);
+	if (!substream || !substream->runtime)
+		return -ENODEV;
+
+	guard(pcm_stream_lock_irqsave)(substream);
+	if (snd_pcm_stream_linked(substream))
+		return -EBUSY;
+
+	/* snd_pcm_stop() only issues a STOP trigger for a running PCM. */
+	if (fe->dpcm[stream].state == SND_SOC_DPCM_STATE_PAUSED) {
+		ret = dpcm_fe_dai_trigger(substream, SNDRV_PCM_TRIGGER_STOP);
+		if (ret < 0)
+			return ret;
+	}
+
+	/* A stream dropped before START may still have a prepared BE. */
+	if (be->dpcm[stream].state == SND_SOC_DPCM_STATE_PREPARE)
+		be->dpcm[stream].state = SND_SOC_DPCM_STATE_STOP;
+	if (fe->dpcm[stream].state == SND_SOC_DPCM_STATE_PREPARE)
+		fe->dpcm[stream].state = SND_SOC_DPCM_STATE_STOP;
+
+	switch (substream->runtime->state) {
+	case SNDRV_PCM_STATE_PREPARED:
+	case SNDRV_PCM_STATE_PAUSED:
+	case SNDRV_PCM_STATE_RUNNING:
+	case SNDRV_PCM_STATE_DRAINING:
+		return snd_pcm_stop(substream, SNDRV_PCM_STATE_XRUN);
+	default:
+		return 0;
+	}
+}
+EXPORT_SYMBOL_GPL(snd_soc_dpcm_xrun);
+
 int dpcm_be_dai_prepare(struct snd_soc_pcm_runtime *fe, int stream)
 {
 	struct snd_soc_dpcm *dpcm;

@@ -1149,6 +1149,9 @@ static void qcom_pcie_host_post_init_2_7_0(struct qcom_pcie *pcie)
 {
 	struct dw_pcie_rp *pp = &pcie->pci->pp;
 
+	if (pcie->pci->suspended)
+		return;
+
 	pci_walk_bus(pp->bridge->bus, qcom_pcie_enable_aspm, NULL);
 }
 
@@ -2242,6 +2245,13 @@ static int qcom_pcie_probe(struct platform_device *pdev)
 		dev_err(dev, "No platform ops\n");
 		return -ENODATA;
 	}
+
+	/*
+	 * Resuming a controller retrains its link and waits up to about a
+	 * second for it, also when nothing is connected. Let the controllers
+	 * resume in parallel instead of one after another.
+	 */
+	device_enable_async_suspend(dev);
 
 	pm_runtime_enable(dev);
 	ret = pm_runtime_get_sync(dev);

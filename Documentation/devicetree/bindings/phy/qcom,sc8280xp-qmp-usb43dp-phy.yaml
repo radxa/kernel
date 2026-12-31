@@ -234,7 +234,16 @@ allOf:
     then:
       required:
         - refgen-supply
-    else:
+
+  - if:
+      properties:
+        compatible:
+          not:
+            contains:
+              enum:
+                - qcom,glymur-qmp-usb3-dp-phy
+                - qcom,sc8280xp-qmp-usb43dp-phy
+    then:
       properties:
         refgen-supply: false
 

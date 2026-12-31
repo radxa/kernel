@@ -263,7 +263,6 @@
 
 		gpio = <&pmc8280c_gpios 4 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-always-on;
 		regulator-boot-on;
 		startup-delay-us = <1000>;
 
@@ -441,8 +440,8 @@
 		pmc8280c-thermal {
 			cooling-maps {
 				map0 {
-					trip = <&pmc8280c_alert1>;
-					/* Throttle X1C cores to 2496MHz at 105C */
+					trip = <&pmc8280c_throttle>;
+					/* Limit CPU4-7 to 2496 MHz. */
 					cooling-device = <&cpu4 5 5>,
 							 <&cpu5 5 5>,
 							 <&cpu6 5 5>,
@@ -451,16 +450,7 @@
 			};
 
 			trips {
-				pmc8280c_alert0: trip0 {
-					temperature = <95000>;
-					hysteresis = <0>;
-					type = "passive";
-				};
-
-				pmc8280c_alert1: trip1 {
-					temperature = <105000>;
-					hysteresis = <0>;
-					type = "passive";
+				pmc8280c_throttle: trip0 {
 				};
 			};
 		};
@@ -632,7 +622,7 @@
 			regulator-name = "vreg_s10b";
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
 			regulator-always-on;
 			regulator-boot-on;
 		};
@@ -641,14 +631,14 @@
 			regulator-name = "vreg_s11b";
 			regulator-min-microvolt = <1272000>;
 			regulator-max-microvolt = <1272000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
 		};
 
 		vreg_s12b: smps12 {
 			regulator-name = "vreg_s12b";
 			regulator-min-microvolt = <984000>;
 			regulator-max-microvolt = <984000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
 		};
 
 		vreg_l1b: ldo1 {
@@ -709,7 +699,7 @@
 			regulator-name = "vreg_s1c";
 			regulator-min-microvolt = <1888000>;
 			regulator-max-microvolt = <1888000>;
-			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_AUTO>;
 		};
 
 		vreg_l1c: ldo1 {
@@ -796,9 +786,11 @@
 			regulator-min-microvolt = <1200000>;
 			regulator-max-microvolt = <1200000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
-			regulator-allow-set-load;
-			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
-						   RPMH_REGULATOR_MODE_HPM>;
+			/*
+			 * Also feeds VDDPX_9. In LPM the OCP limit is only 60-90 mA
+			 * and it trips during suspend, which resets the board.
+			 */
+			regulator-allowed-modes = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
 		vreg_l4d: ldo4 {
@@ -846,6 +838,12 @@
 			regulator-allow-set-load;
 			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
 						   RPMH_REGULATOR_MODE_HPM>;
+			/*
+			 * Left on by the firmware for the PCIe PHY QREF and the USB0
+			 * PHYs. Turning it off when a deferred PCIe PHY drops the only
+			 * vote hangs the SoC, so keep it on.
+			 */
+			regulator-always-on;
 		};
 
 		vreg_l10d: ldo10 {
@@ -1047,11 +1045,6 @@
 		device_type = "pci";
 		ranges;
 		bus-range = <0x2 0xff>;
-		/*
-		 * The Ethernet RX FIFOs overflow while this link exits L1.1/L1.2
-		 * unless the link partner honors PAUSE frames.
-		 */
-		aspm-no-l1ss;
 
 		vddc-supply = <&vdd_ntn_core_0p9>;
 		vdd18-supply = <&vcc_1v8>;
@@ -1139,6 +1132,11 @@
 						reset-assert-us = <11000>;
 						reset-deassert-us = <70000>;
 
+						avdd18-supply = <&vcc_1v8a>;
+						vdd-supply = <&vcc_1v8a>;
+						vdd18-supply = <&vcc_1v8a>;
+						vdd125-supply = <&vcc_1v8a>;
+
 						qca,led-mode = <2>;
 
 						pinctrl-0 = <&eth_phy0_wol_default>;
@@ -1188,6 +1186,11 @@
 						reset-gpios = <&tc956x_emac0 1 GPIO_ACTIVE_LOW>;
 						reset-assert-us = <11000>;
 						reset-deassert-us = <70000>;
+
+						avdd18-supply = <&vcc_1v8a>;
+						vdd-supply = <&vcc_1v8a>;
+						vdd18-supply = <&vcc_1v8a>;
+						vdd125-supply = <&vcc_1v8a>;
 
 						qca,led-mode = <2>;
 
@@ -1655,6 +1658,7 @@
 &usb_0_qmpphy {
 	vdda-phy-supply = <&vreg_l9d>;
 	vdda-pll-supply = <&vreg_l4d>;
+	refgen-supply = <&vreg_l6d>;
 
 	mode-switch;
 	orientation-switch;
@@ -1691,6 +1695,7 @@
 &usb_1_qmpphy {
 	vdda-phy-supply = <&vreg_l4b>;
 	vdda-pll-supply = <&vreg_l3b>;
+	refgen-supply = <&vreg_l6b>;
 
 	mode-switch;
 	orientation-switch;

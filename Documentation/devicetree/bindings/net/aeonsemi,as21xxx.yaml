@@ -25,7 +25,8 @@ description: |
 
   AS22xxx PHYs retain the ID 0x7500 0x94a1 after firmware has booted.
   Set firmware-name when the host loads firmware over MDIO instead of
-  booting from an attached SPI flash.
+  booting from an attached SPI flash. Their power supplies may be specified
+  separately, although board designs may share a regulator between them.
 
   AS2xxx PHY Name logic:
 
@@ -41,6 +42,21 @@ description: |
 
 allOf:
   - $ref: ethernet-phy.yaml#
+  - if:
+      not:
+        properties:
+          compatible:
+            contains:
+              const: ethernet-phy-id7500.94a1
+    then:
+      properties:
+        avddh-supply: false
+        avddl-supply: false
+        dvdd-supply: false
+        vd18-sebuff-supply: false
+        vddio1-supply: false
+        vddio2-supply: false
+        xfivdd-supply: false
 
 select:
   properties:
@@ -69,6 +85,29 @@ properties:
   firmware-name:
     description: specify the name of PHY firmware to load
     maxItems: 1
+
+  avddh-supply:
+    description: AS22xxx 1.8 V analog high supply (AVDDH).
+
+  avddl-supply:
+    description: AS22xxx 1.2 V to 1.8 V analog low supply (AVDDL).
+
+  dvdd-supply:
+    description: AS22xxx 0.75 V digital core supply (DVDD).
+
+  vd18-sebuff-supply:
+    description: AS22xxx 1.8 V CMOS clock buffer supply (VD18_SEBUFF).
+
+  vddio1-supply:
+    description:
+      AS22xxx 1.8 V supply of the digital I/O interfaces except MDIO and
+      MDC (VDDIO1).
+
+  vddio2-supply:
+    description: AS22xxx 1.8 V or 3.3 V MDIO and MDC I/O supply (VDDIO2).
+
+  xfivdd-supply:
+    description: AS22xxx 1.2 V to 1.8 V XFI SerDes supply (XFIVDD).
 
 required:
   - compatible

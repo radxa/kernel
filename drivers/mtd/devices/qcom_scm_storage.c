@@ -27,7 +27,6 @@ struct qcom_scm_storage {
 	struct mutex lock;	/* Protects SCM storage operations */
 	struct mtd_info mtd;
 	struct qcom_scm_storage_info info;
-	size_t buffer_size;
 	u8 *buffer;
 };
 
@@ -57,7 +56,7 @@ static int qcom_scm_storage_read(struct mtd_info *mtd,
 		container_of(mtd, struct qcom_scm_storage, mtd);
 	size_t block_size = host->info.block_size;
 	loff_t block_start, block_off, lba;
-	size_t chunk, to_read;
+	size_t chunk;
 	int ret = 0;
 
 	if (retlen)
@@ -76,19 +75,11 @@ static int qcom_scm_storage_read(struct mtd_info *mtd,
 		block_off = from - block_start;
 		lba = block_start / block_size;
 
-		if (block_off || len < block_size) {
-			chunk = min_t(size_t, block_size - block_off, len);
-			to_read = block_size;
-		} else {
-			chunk = round_down(len, block_size);
-			chunk = min_t(size_t, chunk, host->buffer_size);
-			to_read = chunk;
-		}
-
+		chunk = min_t(size_t, block_size - block_off, len);
 		ret = qcom_scm_storage_send_cmd(QCOM_SCM_STORAGE_SPINOR,
 						QCOM_SCM_STORAGE_READ,
 						lba, host->buffer,
-						to_read);
+						block_size);
 		if (ret)
 			return ret;
 
@@ -112,7 +103,7 @@ static int qcom_scm_storage_write(struct mtd_info *mtd,
 		container_of(mtd, struct qcom_scm_storage, mtd);
 	size_t block_size = host->info.block_size;
 	loff_t block_start, block_off, lba;
-	size_t chunk, to_write;
+	size_t chunk;
 	int ret = 0;
 
 	if (retlen)
@@ -131,20 +122,14 @@ static int qcom_scm_storage_write(struct mtd_info *mtd,
 		block_off = to - block_start;
 		lba = block_start / block_size;
 
-		if (block_off || len < block_size) {
-			chunk = min_t(size_t, block_size - block_off, len);
-			to_write = block_size;
-
+		chunk = min_t(size_t, block_size - block_off, len);
+		if (chunk != block_size) {
 			ret = qcom_scm_storage_send_cmd(QCOM_SCM_STORAGE_SPINOR,
 							QCOM_SCM_STORAGE_READ,
 							lba, host->buffer,
 							block_size);
 			if (ret)
 				return ret;
-		} else {
-			chunk = round_down(len, block_size);
-			chunk = min_t(size_t, chunk, host->buffer_size);
-			to_write = chunk;
 		}
 
 		memcpy(host->buffer + block_off, buf, chunk);
@@ -152,7 +137,7 @@ static int qcom_scm_storage_write(struct mtd_info *mtd,
 		ret = qcom_scm_storage_send_cmd(QCOM_SCM_STORAGE_SPINOR,
 						QCOM_SCM_STORAGE_WRITE,
 						lba, host->buffer,
-						to_write);
+						block_size);
 		if (ret)
 			return ret;
 
@@ -183,11 +168,6 @@ static int qcom_scm_storage_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	host->buffer_size = SZ_256K;
-	host->buffer = devm_kzalloc(dev, host->buffer_size, GFP_KERNEL);
-	if (!host->buffer)
-		return -ENOMEM;
-
 	ret = qcom_scm_storage_send_cmd(QCOM_SCM_STORAGE_SPINOR,
 					QCOM_SCM_STORAGE_GET_INFO,
 					0, &host->info,
@@ -196,14 +176,19 @@ static int qcom_scm_storage_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, ret,
 				     "failed to get storage info\n");
 
-	if (!host->info.block_size || !host->info.total_blocks)
-		return dev_err_probe(dev, -EINVAL,
-				     "invalid storage geometry\n");
+	if (!is_power_of_2(host->info.block_size) ||
+	    host->info.block_size >= SZ_256K || !host->info.total_blocks)
+		return dev_err_probe(dev, -EINVAL, "invalid storage geometry\n");
 
-	if (host->info.block_size > host->buffer_size)
-		return dev_err_probe(dev, -EINVAL,
-				     "block size %u exceeds buffer size\n",
-				     host->info.block_size);
+	/*
+	 * SCM shares a 256 KiB TZMem pool with other services. Each request
+	 * needs space for the command headers as well as the payload. Use
+	 * one erase block per transfer to bound both the allocation and the
+	 * time spent in secure firmware.
+	 */
+	host->buffer = devm_kzalloc(dev, host->info.block_size, GFP_KERNEL);
+	if (!host->buffer)
+		return -ENOMEM;
 
 	host->mtd.name = dev_name(dev);
 	host->mtd.owner = THIS_MODULE;

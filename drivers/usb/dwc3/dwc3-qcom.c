@@ -77,6 +77,8 @@ struct dwc3_qcom {
 	struct reset_control	*resets;
 	struct dwc3_qcom_port	ports[DWC3_QCOM_MAX_PORTS];
 	u8			num_ports;
+	struct clk		*sleep_clk;
+	bool			sleep_clk_kept;
 
 	enum usb_dr_mode	mode;
 	bool			is_suspended;
@@ -348,7 +350,20 @@ static int dwc3_qcom_suspend(struct dwc3_qcom *qcom, bool wakeup)
 		if (!(val & PWR_EVNT_LPM_IN_L2_MASK))
 			dev_err(qcom->dev, "port-%d HS-PHY not in L2\n", i + 1);
 	}
-	clk_bulk_disable_unprepare(qcom->num_clocks, qcom->clks);
+	/*
+	 * Keep the sleep clock running while armed for wakeup. Without it, a
+	 * suspended (U3) port cannot be resumed once the SoC has gone through
+	 * XO shutdown: the port stays in the Resume state and the controller
+	 * stops responding. The Windows driver stack also keeps this clock on
+	 * in its wake-armed low power states, to detect wakeup with CXO off.
+	 */
+	qcom->sleep_clk_kept = wakeup && qcom->sleep_clk &&
+			      dwc3_qcom_is_host(qcom);
+	for (i = 0; i < qcom->num_clocks; i++) {
+		if (qcom->sleep_clk_kept && qcom->clks[i].clk == qcom->sleep_clk)
+			continue;
+		clk_disable_unprepare(qcom->clks[i].clk);
+	}
 
 	ret = dwc3_qcom_interconnect_disable(qcom);
 	if (ret)
@@ -380,9 +395,22 @@ static int dwc3_qcom_resume(struct dwc3_qcom *qcom, bool wakeup)
 	if (dwc3_qcom_is_host(qcom) && wakeup)
 		dwc3_qcom_disable_interrupts(qcom);
 
-	ret = clk_bulk_prepare_enable(qcom->num_clocks, qcom->clks);
-	if (ret < 0)
-		return ret;
+	for (i = 0; i < qcom->num_clocks; i++) {
+		if (qcom->sleep_clk_kept && qcom->clks[i].clk == qcom->sleep_clk)
+			continue;
+
+		ret = clk_prepare_enable(qcom->clks[i].clk);
+		if (ret) {
+			while (--i >= 0) {
+				if (qcom->sleep_clk_kept &&
+				    qcom->clks[i].clk == qcom->sleep_clk)
+					continue;
+				clk_disable_unprepare(qcom->clks[i].clk);
+			}
+			return ret;
+		}
+	}
+	qcom->sleep_clk_kept = false;
 
 	ret = dwc3_qcom_interconnect_enable(qcom);
 	if (ret)
@@ -615,6 +643,7 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	struct resource		res;
 	struct resource		*r;
 	int			ret;
+	int			i;
 	bool			ignore_pipe_clk;
 	bool			wakeup_source;
 
@@ -634,6 +663,11 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "failed to get clocks\n");
 	qcom->num_clocks = ret;
+
+	for (i = 0; i < qcom->num_clocks; i++) {
+		if (qcom->clks[i].id && !strcmp(qcom->clks[i].id, "sleep"))
+			qcom->sleep_clk = qcom->clks[i].clk;
+	}
 
 	ret = reset_control_assert(qcom->resets);
 	if (ret) {

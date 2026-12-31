@@ -2631,6 +2631,15 @@ void phylink_suspend(struct phylink *pl, bool mac_wol)
 	if (phylink_mac_supports_wol(pl))
 		mac_wol = !!pl->wolopts_mac;
 
+	/*
+	 * Reduce the PHY speed while the link and the link partner's
+	 * advertisement are still known: phylink_stop() below takes the
+	 * link down, after which phy_speed_down() can no longer resolve
+	 * the lowest common speed.
+	 */
+	if (phylink_phy_pm_speed_ctrl(pl))
+		phylink_speed_down(pl, false);
+
 	if (mac_wol && (!pl->netdev || pl->netdev->ethtool->wol_enabled)) {
 		/* Wake-on-Lan enabled, MAC handling */
 		mutex_lock(&pl->state_mutex);
@@ -2656,9 +2665,6 @@ void phylink_suspend(struct phylink *pl, bool mac_wol)
 	} else {
 		phylink_stop(pl);
 	}
-
-	if (phylink_phy_pm_speed_ctrl(pl))
-		phylink_speed_down(pl, false);
 }
 EXPORT_SYMBOL_GPL(phylink_suspend);
 

@@ -200,14 +200,27 @@ static int tc956x_msigen_set_affinity(struct irq_data *data,
 	unsigned int parent = td->auxbus_data->msigen_irq[vector];
 	int ret;
 
-	ret = force ? irq_force_affinity(parent, mask) :
-		      irq_set_affinity(parent, mask);
-	if (ret)
-		return ret;
+	/*
+	 * The PCI MSI is already routed. During startup irq_setup_affinity()
+	 * holds mask_lock, which the parent takes under its descriptor lock.
+	 * Inherit the vector's affinity instead of locking the parent here.
+	 * Keep forwarding explicit changes, including while the MAC is down.
+	 */
+	if (irqd_is_activated(data) && !irqd_is_started(data)) {
+		irq_data_update_affinity(data, irq_get_affinity_mask(parent));
+		irqd_mark_affinity_was_set(data);
+		ret = IRQ_SET_MASK_OK_NOCOPY;
+	} else {
+		ret = force ? irq_force_affinity(parent, mask) :
+			      irq_set_affinity(parent, mask);
+		if (ret)
+			return ret;
+		ret = IRQ_SET_MASK_OK;
+	}
 
 	irq_data_update_effective_affinity(data,
 					   irq_get_effective_affinity_mask(parent));
-	return IRQ_SET_MASK_OK;
+	return ret;
 }
 
 static void tc956x_msigen_irq_handler(struct irq_desc *desc)
@@ -268,6 +281,7 @@ static int tc956x_msigen_irq_chip_init(struct irq_chip_generic *gc)
 	gc->chip_types[0].chip.irq_mask = irq_gc_mask_clr_bit;
 	gc->chip_types[0].chip.irq_unmask = irq_gc_mask_set_bit;
 	gc->chip_types[0].chip.irq_set_affinity = tc956x_msigen_set_affinity;
+	gc->chip_types[0].chip.flags |= IRQCHIP_AFFINITY_PRE_STARTUP;
 
 	tc956x_msigen_restore(gc);
 
@@ -343,6 +357,7 @@ tc956x_msigen_irq_domain_instantiate(struct tc956x_data *td)
 		.name = "tc956x-msigen",
 		.handler = handle_level_irq,
 		.irqs_per_chip = HWIRQ_COUNT,
+		.gc_flags = IRQ_GC_INIT_NESTED_LOCK,
 		.num_ct = 1,
 		.init = tc956x_msigen_irq_chip_init,
 		.exit = tc956x_msigen_irq_chip_exit,
@@ -835,11 +850,14 @@ static int tc956x_plat_dat_init(struct tc956x_data *td)
 	plat->unicast_filter_entries = 32;
 
 	/*
-	 * TC956x has 8 RX queues but we observe significantly reduced RX
-	 * bandwidth if we don't have at least 8k FIFO space per queue, so
-	 * by default we avoid using all the queues.
+	 * A MAC cannot move received frames to the host while the PCIe link
+	 * between the host and the switch upstream port wakes up from a
+	 * low-power state, so its receive FIFO has to hold what arrives in
+	 * the meantime. A flow only gets the FIFO share of its own queue, so
+	 * use a single RX queue with the whole FIFO.
 	 */
-	plat->rx_queues_to_use = 4;
+	plat->rx_queues_to_use = 1;
+	plat->rx_fifo_size = TC956X_RX_FIFO_KB * SZ_1K;
 
 	/*
 	 * TX956x has 8 TX queues but only #0 to #3 work for general IP traffic.
@@ -848,18 +866,13 @@ static int tc956x_plat_dat_init(struct tc956x_data *td)
 	plat->tx_queues_to_use = 4;
 
 	/*
-	 * Oversized FIFOs result in reduced performance in bandwidth tests.
-	 * Limit them to 8KiB per queue, or the total available.
+	 * Oversized TX FIFOs result in reduced performance in bandwidth
+	 * tests. Limit them to 8KiB per queue, or the total available.
 	 */
 	plat->tx_fifo_size =
 		min(TC956X_TX_FIFO_KB, 8 * plat->tx_queues_to_use) * SZ_1K;
-	plat->rx_fifo_size =
-		min(TC956X_RX_FIFO_KB, 8 * plat->rx_queues_to_use) * SZ_1K;
 	if (speed == SPEED_10000) {
-		/* Keep the receive FIFO available to the active DMA channel. */
-		plat->rx_queues_to_use = 1;
 		plat->tx_queues_to_use = 2;
-		plat->rx_fifo_size = 23 * SZ_1K;
 		plat->tx_fifo_size = SZ_16K;
 	}
 	/* Scale the PAUSE headroom with the maximum receive line rate. */
@@ -921,28 +934,6 @@ static int tc956x_plat_dat_init(struct tc956x_data *td)
 	return 0;
 }
 
-static unsigned int tc956x_irq_create_mapping(struct tc956x_data *td,
-					      unsigned int source)
-{
-	struct irq_data *parent;
-	unsigned int vector, irq;
-	int ret;
-
-	irq = irq_create_mapping(td->irq_domain, source);
-	if (!irq || !IS_ENABLED(CONFIG_SMP))
-		return irq;
-
-	vector = tc956x_msigen_vector(td, source);
-	parent = irq_get_irq_data(td->auxbus_data->msigen_irq[vector]);
-	ret = irq_set_affinity(irq, irq_data_get_affinity_mask(parent));
-	if (ret) {
-		irq_dispose_mapping(irq);
-		return 0;
-	}
-
-	return irq;
-}
-
 /*
  * The domain was created with IRQ_DOMAIN_FLAG_DESTROY_GC, so any mapped IRQs
  * will be disposed when the domain is removed (when the device is destroyed).
@@ -950,20 +941,21 @@ static unsigned int tc956x_irq_create_mapping(struct tc956x_data *td,
 static int tc956x_stmmac_resources_init(struct tc956x_data *td,
 					struct stmmac_resources *res)
 {
+	struct irq_domain *irq_domain = td->irq_domain;
 	u32 i;
 
-	res->irq = tc956x_irq_create_mapping(td, HWIRQ_EVENT);
+	res->irq = irq_create_mapping(irq_domain, HWIRQ_EVENT);
 	if (!res->irq)
 		return -EINVAL;
 
 	for (i = 0; i < td->plat->tx_queues_to_use; i++) {
-		res->tx_irq[i] = tc956x_irq_create_mapping(td, HWIRQ_TX0 + i);
+		res->tx_irq[i] = irq_create_mapping(irq_domain, HWIRQ_TX0 + i);
 		if (!res->tx_irq[i])
 			return -EINVAL;
 	}
 
 	for (i = 0; i < td->plat->rx_queues_to_use; i++) {
-		res->rx_irq[i] = tc956x_irq_create_mapping(td, HWIRQ_RX0 + i);
+		res->rx_irq[i] = irq_create_mapping(irq_domain, HWIRQ_RX0 + i);
 		if (!res->rx_irq[i])
 			return -EINVAL;
 	}
