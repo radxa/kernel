@@ -440,8 +440,8 @@
 		pmc8280c-thermal {
 			cooling-maps {
 				map0 {
-					trip = <&pmc8280c_alert1>;
-					/* Throttle X1C cores to 2496MHz at 105C */
+					trip = <&pmc8280c_throttle>;
+					/* Limit CPU4-7 to 2496 MHz. */
 					cooling-device = <&cpu4 5 5>,
 							 <&cpu5 5 5>,
 							 <&cpu6 5 5>,
@@ -450,16 +450,7 @@
 			};
 
 			trips {
-				pmc8280c_alert0: trip0 {
-					temperature = <95000>;
-					hysteresis = <0>;
-					type = "passive";
-				};
-
-				pmc8280c_alert1: trip1 {
-					temperature = <105000>;
-					hysteresis = <0>;
-					type = "passive";
+				pmc8280c_throttle: trip0 {
 				};
 			};
 		};
